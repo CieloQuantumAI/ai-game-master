@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
+from orchestrator.api.alerts import router as alerts_router
 from orchestrator.api.auth import router as auth_router
 from orchestrator.api.config import router as config_router
 from orchestrator.api.dev import router as dev_router
@@ -84,10 +85,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dev_router)
     app.include_router(auth_router)
     app.include_router(config_router)
+    app.include_router(alerts_router)
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> dict[str, object]:
+        """Deliberately reports a bit more than "ok" -- see
+        docs/operations.md's troubleshooting section, which uses this to tell
+        "orchestrator is up but misconfigured" apart from "orchestrator is
+        down" without needing to dig through logs first."""
+        return {
+            "status": "ok",
+            "mqtt_enabled": settings.mqtt_enabled,
+            "livekit_configured": bool(
+                settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret
+            ),
+        }
 
     @app.websocket("/ws/kiosk")
     async def ws_kiosk(websocket: WebSocket) -> None:

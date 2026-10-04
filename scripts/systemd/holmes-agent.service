@@ -1,0 +1,19 @@
+[Unit]
+Description=Holmes LiveKit voice agent worker
+After=network-online.target holmes-orchestrator.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=holmes
+WorkingDirectory=/opt/holmes
+EnvironmentFile=/opt/holmes/.env.local
+# `start` (not `dev`) -- production mode, no file-watching/hot-reload.
+ExecStart=/usr/local/bin/uv run python -m agent.agent start
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target

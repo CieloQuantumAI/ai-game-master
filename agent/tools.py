@@ -74,6 +74,25 @@ class OrchestratorClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def is_muted(self) -> bool:
+        resp = await self._http.get(f"/sessions/{self._session_id}")
+        resp.raise_for_status()
+        return bool(resp.json()["muted"])
+
+    async def post_connectivity_alert(self, source: str, message: str) -> None:
+        """Best-effort: lets the agent tell the orchestrator (which relays to
+        staff) that it noticed a problem -- e.g. it's about to lose its LiveKit
+        connection. If the orchestrator itself is unreachable this just fails
+        silently, same as append_transcript_line; staff's own dashboard will
+        separately notice it can't reach the orchestrator in that case."""
+        try:
+            resp = await self._http.post(
+                "/connectivity_alert", json={"source": source, "message": message}
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError:
+            logger.warning("failed to post connectivity alert (continuing)", exc_info=True)
+
     async def push_agent_state(self, state: str) -> None:
         """Best-effort relay of AgentSession's own idle/listening/thinking/speaking
         state to the kiosk (via the orchestrator's WebSocket hub) for the portrait

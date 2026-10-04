@@ -1,0 +1,26 @@
+[Unit]
+Description=Holmes orchestrator (FastAPI wake/game service)
+# Give Mosquitto a head start if it's also running natively via systemd; if
+# you run it via docker-compose instead, drop this line.
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust these for your install location/user. `uv` must be installed where
+# systemd (not your interactive shell) can find it -- see
+# docs/hardware-install.md for the recommended system-wide install path.
+User=holmes
+WorkingDirectory=/opt/holmes
+EnvironmentFile=/opt/holmes/.env.local
+ExecStart=/usr/local/bin/uv run uvicorn orchestrator.app:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=3
+# Belt-and-braces: if it crash-loops faster than this, stop trying rather
+# than hammering the box -- docs/operations.md explains how to check
+# `journalctl` and restart manually once the underlying issue is fixed.
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target

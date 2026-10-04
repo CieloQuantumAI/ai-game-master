@@ -53,4 +53,5 @@ export type StaffMessage =
   | { type: "session_started"; session_id: string }
   | { type: "session_ended"; session_id: string }
   | { type: "all_solved"; session_id: string }
+  | { type: "connectivity_alert"; source: "kiosk" | "agent"; message: string }
   | { type: "ping" };

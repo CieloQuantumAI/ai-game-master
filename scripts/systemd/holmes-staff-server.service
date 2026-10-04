@@ -1,0 +1,16 @@
+[Unit]
+Description=Holmes staff dashboard static file server
+After=network-online.target
+
+[Service]
+Type=simple
+User=holmes
+WorkingDirectory=/opt/holmes/staff/dist
+# Unlike the kiosk server, this binds to all interfaces -- the staff tablet
+# reaches it over the local network, not from the mini PC itself.
+ExecStart=/usr/bin/python3 -m http.server 4270 --bind 0.0.0.0
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

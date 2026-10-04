@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Holmes Kiosk
+Comment=Launches the Holmes kiosk display full-screen on login
+Exec=/opt/holmes/scripts/kiosk-launch.sh
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

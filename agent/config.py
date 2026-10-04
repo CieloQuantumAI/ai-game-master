@@ -22,3 +22,6 @@ class AgentSettings(BaseSettings):
     orchestrator_base_url: str = "http://localhost:8000"
     transcripts_enabled: bool = False
     nudge_poll_interval_seconds: float = 20.0
+    # Snappier than the nudge interval -- staff pressing "mute" to take over
+    # should feel close to immediate, not take up to 20s to land.
+    mute_poll_interval_seconds: float = 3.0

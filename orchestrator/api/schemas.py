@@ -28,6 +28,11 @@ class StaffVerifyRequest(BaseModel):
     passcode: str
 
 
+class ConnectivityAlertRequest(BaseModel):
+    source: Literal["kiosk", "agent"]
+    message: str
+
+
 class CheckInRequest(BaseModel):
     room_id: str
     team_name: str

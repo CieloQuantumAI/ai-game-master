@@ -238,6 +238,55 @@ for the full research/context behind the architecture.
   persistence/recovery path works: killing and restarting the orchestrator mid-test correctly
   recovered the in-progress "Script Test" session from SQLite via `current_session_id`.
 
+## Reliability and fallback (M7)
+
+- **Mute actually mutes.** Earlier milestones gave staff a mute button that only flipped a flag in
+  orchestrator state; nothing stopped Holmes from still talking. `agent/agent.py::_mute_watch_loop`
+  polls that flag every `MUTE_POLL_INTERVAL_SECONDS` (3s default -- snappier than the 20s nudge
+  poll, since "a human needs to take over" should feel close to immediate) and calls
+  `session.input.set_audio_enabled()` / `session.output.set_audio_enabled()` (the real LiveKit
+  Agents API for this, verified via source inspection) to stop Holmes from both speaking and
+  reacting to what players say, plus `session.interrupt()` on the mute transition itself (but not
+  on unmute) so a reply already in flight doesn't finish playing after a GM hits mute.
+- **Two independent connectivity-alert paths, because there are two independent failure modes.**
+  (1) The orchestrator itself is unreachable: both the kiosk and staff dashboard already have their
+  own WebSocket `connected` flags and notice this directly -- no relay needed, since there's nothing
+  to relay through. (2) LiveKit drops while the orchestrator/local network is fine: the kiosk
+  detects its own LiveKit room disconnecting, and the agent detects its own `rtc.Room` `"disconnected"`
+  event; both can still reach the orchestrator in this case, so they `POST /connectivity_alert`
+  (not session-scoped -- this is a one-room system, and a LiveKit outage matters even when the
+  kiosk is dormant between games) which relays to the staff WebSocket as a banner. A single
+  orchestrator-down failure is deliberately *not* funneled through a relay that would itself be
+  unreachable during that exact failure.
+- **The kiosk's fallback trigger has a 5s grace period and a 30s replay cooldown**, both evaluated
+  on a steady 1s interval against ref-held connection state (not a `useEffect` keyed on the
+  booleans themselves, which would only re-run when they *change* -- a sustained outage needs to be
+  re-evaluated while nothing is changing). Grace avoids reacting to a momentary blip; cooldown
+  avoids replaying a canned line on a loop while a real outage persists.
+- **Fallback audio has two tiers.** `scripts/generate_offline_tone.py` produces a committed,
+  dependency-free two-note chime (`kiosk/public/fallback/offline_tone.wav`) that works with zero
+  API keys from the moment the repo is cloned. `scripts/generate_fallback_audio.py` renders the
+  in-character lines in `assets/fallback/lines.json` through whichever TTS provider is configured
+  (`agent/providers.py`) once real credentials exist, writing both the audio and a
+  `manifest.json` the kiosk reads -- this is a handoff-checklist step, not something that runs
+  automatically, since it needs real (billed) TTS access.
+- **Local game timer's network-independence was actually established back in M2** (`time_remaining_seconds`
+  is a pure function of `started_at` + `duration_min`, computed fresh on every call) -- M7 doesn't
+  add anything here, just confirms the earlier design already satisfies this requirement and that
+  none of the connectivity-monitor code touches it.
+- **Systemd units assume a native (non-Docker) install on the mini PC** (`ExecStart=uv run ...`),
+  distinct from `docker-compose.yml` which remains the dev-convenience path (mosquitto +
+  orchestrator only). Running the orchestrator/agent natively avoids the single-root-pyproject
+  image-bloat tradeoff noted elsewhere in this document, and is lighter weight for a box that's
+  otherwise just driving one Chromium kiosk window. The kiosk's own browser launch
+  (`scripts/kiosk-launch.sh` + `scripts/holmes-kiosk-autostart.desktop`) is deliberately *not* a
+  systemd service -- it needs a running graphical session to attach a window to, which a
+  system-level unit generally doesn't have; desktop autostart is the standard mechanism for this.
+- **`/health` reports `mqtt_enabled`/`livekit_configured`, not just `"ok"`.** The most common
+  "why isn't this working" question on a fresh install is "did I actually configure LiveKit/MQTT
+  yet," and surfacing that directly in `/health` means `docs/operations.md`'s troubleshooting
+  section can point here first, before anyone needs to read logs.
+
 ## Python packaging
 
 - **One root `pyproject.toml`, not a multi-member uv workspace.** The plan sketch suggested

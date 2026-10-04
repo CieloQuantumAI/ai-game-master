@@ -10,7 +10,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def test_health(client: TestClient):
-    assert client.get("/health").json() == {"status": "ok"}
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["mqtt_enabled"] is False  # test fixture never enables it
+    assert body["livekit_configured"] is False  # test fixture never sets LiveKit creds
 
 
 def test_list_rooms_includes_manor(client: TestClient):

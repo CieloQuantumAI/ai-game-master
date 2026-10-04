@@ -97,6 +97,30 @@ async def _nudge_poll_loop(session: AgentSession, client: OrchestratorClient, in
             logger.warning("nudge poll iteration failed (continuing)", exc_info=True)
 
 
+async def _mute_watch_loop(session: AgentSession, client: OrchestratorClient, interval: float) -> None:
+    """Lets a human game master always take over: polls the orchestrator's
+    muted flag (set by the staff dashboard's mute button) and disables both
+    of Holmes's audio input and output while it's set, so he neither speaks
+    nor reacts to what players say until unmuted. Re-enabling restores normal
+    operation; nothing said while muted is retroactively surfaced."""
+    muted = False
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            now_muted = await client.is_muted()
+            if now_muted != muted:
+                muted = now_muted
+                session.input.set_audio_enabled(not muted)
+                session.output.set_audio_enabled(not muted)
+                if muted:
+                    await session.interrupt()
+                logger.info("mute state changed: muted=%s", muted)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("mute poll iteration failed (continuing)", exc_info=True)
+
+
 def build_server() -> AgentServer:
     settings = AgentSettings()
     server = AgentServer()
@@ -140,12 +164,27 @@ def build_server() -> AgentServer:
             if ev.new_state != "initializing":
                 asyncio.create_task(client.push_agent_state(ev.new_state))
 
+        @ctx.room.on("disconnected")
+        def _on_room_disconnected() -> None:
+            # Best-effort -- if the whole network is down this won't land
+            # either, but it covers the "LiveKit specifically dropped while
+            # the local network/orchestrator is fine" case.
+            asyncio.create_task(
+                client.post_connectivity_alert(
+                    "agent", "Lost connection to the LiveKit room unexpectedly."
+                )
+            )
+
         nudge_task = asyncio.create_task(
             _nudge_poll_loop(session, client, settings.nudge_poll_interval_seconds)
+        )
+        mute_task = asyncio.create_task(
+            _mute_watch_loop(session, client, settings.mute_poll_interval_seconds)
         )
 
         async def _cleanup() -> None:
             nudge_task.cancel()
+            mute_task.cancel()
             await client.aclose()
 
         ctx.add_shutdown_callback(_cleanup)

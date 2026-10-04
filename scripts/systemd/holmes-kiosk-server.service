@@ -1,0 +1,17 @@
+[Unit]
+Description=Holmes kiosk static file server
+After=network-online.target
+
+[Service]
+Type=simple
+User=holmes
+WorkingDirectory=/opt/holmes/kiosk/dist
+# Build first: `npm run build` in kiosk/ produces dist/. A plain stdlib static
+# server is enough -- the kiosk is a single-page app with one route, no
+# client-side routing fallback to worry about.
+ExecStart=/usr/bin/python3 -m http.server 4170 --bind 127.0.0.1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
