@@ -16,7 +16,8 @@ uv.lock.tmp
 *.key
 
 # --- Data (runtime, not source) ---
-orchestrator/data/
+orchestrator/data/*
+!orchestrator/data/.gitkeep
 *.sqlite3
 *.sqlite3-journal
 transcripts/

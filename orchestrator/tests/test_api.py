@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from orchestrator.app import create_app
+from orchestrator.config import Settings
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    settings = Settings(
+        orchestrator_db_path=tmp_path / "test.sqlite3",
+        rooms_dir=REPO_ROOT / "rooms",
+    )
+    app = create_app(settings)
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def session_id(client: TestClient) -> str:
+    resp = client.post(
+        "/sessions",
+        json={
+            "room_id": "manor",
+            "team_name": "The Testers",
+            "group_size": 3,
+            "occasion": "birthday",
+            "player_names": ["Ada", "Grace"],
+        },
+    )
+    assert resp.status_code == 200
+    return resp.json()["session_id"]
+
+
+def test_health(client: TestClient):
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_list_rooms_includes_manor(client: TestClient):
+    assert "manor" in client.get("/rooms").json()
+
+
+def test_check_in_creates_session_with_rooms_puzzles(client: TestClient):
+    resp = client.post(
+        "/sessions",
+        json={"room_id": "manor", "team_name": "The Holmesians", "group_size": 4},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["team_name"] == "The Holmesians"
+    assert body["room_title"] == "The Blackwood Manor Affair"
+    assert len(body["puzzles"]) == 4
+    assert all(p["tier_unlocked"] == 0 and not p["solved"] for p in body["puzzles"])
+    assert body["time_remaining_seconds"] == pytest.approx(45 * 60, abs=2)
+
+
+def test_check_in_unknown_room_is_400(client: TestClient):
+    resp = client.post("/sessions", json={"room_id": "nonexistent", "team_name": "X", "group_size": 2})
+    assert resp.status_code == 400
+
+
+def test_unknown_session_is_404(client: TestClient):
+    assert client.get("/sessions/does-not-exist").status_code == 404
+    assert client.get("/sessions/does-not-exist/time_remaining").status_code == 404
+    assert client.post("/sessions/does-not-exist/puzzles/x/hint").status_code == 404
+
+
+def test_hint_flow_tier_order_and_rate_limit(client: TestClient, session_id: str):
+    first = client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")
+    assert first.status_code == 200
+    body = first.json()
+    assert body["ok"] is True
+    assert body["tier"] == 1
+    assert "atlas" not in body["text"].lower()  # tier 2 content must not leak into tier 1
+
+    second = client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")
+    body2 = second.json()
+    assert body2["ok"] is False
+    assert body2["denial_reason"] == "rate_limited"
+    assert body2["text"] is None
+
+
+def test_mark_solved_blocks_further_hints(client: TestClient, session_id: str):
+    resp = client.post(f"/sessions/{session_id}/puzzles/scorched_letter/solved")
+    assert resp.status_code == 204
+
+    hint = client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")
+    assert hint.json()["denial_reason"] == "solved"
+
+    status = client.get(f"/sessions/{session_id}").json()
+    puzzle = next(p for p in status["puzzles"] if p["id"] == "scorched_letter")
+    assert puzzle["solved"] is True
+
+
+def test_mute_endpoint(client: TestClient, session_id: str):
+    assert client.post(f"/sessions/{session_id}/mute", json={"muted": True}).status_code == 204
+    assert client.get(f"/sessions/{session_id}").json()["muted"] is True
+
+
+def test_end_session_blocks_hints(client: TestClient, session_id: str):
+    assert client.post(f"/sessions/{session_id}/end").status_code == 204
+    hint = client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")
+    assert hint.json()["denial_reason"] == "session_ended"
+
+
+def test_reset_creates_new_session_with_fresh_timer(client: TestClient, session_id: str):
+    client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")
+    resp = client.post(f"/sessions/{session_id}/reset")
+    assert resp.status_code == 200
+    new_session = resp.json()
+    assert new_session["session_id"] != session_id
+    assert all(p["tier_unlocked"] == 0 for p in new_session["puzzles"])
+
+    # the old session is now ended
+    assert client.get(f"/sessions/{session_id}").json()["ended"] is True
+
+
+def test_public_context_never_contains_hint_text(client: TestClient, session_id: str):
+    manor = json.loads((REPO_ROOT / "rooms" / "manor.json").read_text(encoding="utf-8"))
+    all_tier_texts = [t["text"] for p in manor["puzzles"] for t in p["tiers"]]
+
+    body = client.get(f"/sessions/{session_id}/public_context").json()
+    serialized = json.dumps(body)
+    for tier_text in all_tier_texts:
+        assert tier_text not in serialized, f"leaked hint text in public_context: {tier_text!r}"
+
+    assert body["team_name"] == "The Testers"
+    assert len(body["puzzles"]) == 4
+
+
+def test_transcript_disabled_by_default_returns_empty(client: TestClient, session_id: str):
+    # TRANSCRIPTS_ENABLED defaults to False; appended lines are silently dropped.
+    resp = client.get(f"/sessions/{session_id}/transcript")
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+def test_pending_nudge_is_null_immediately_after_checkin(client: TestClient, session_id: str):
+    resp = client.get(f"/sessions/{session_id}/pending_nudge")
+    assert resp.status_code == 200
+    assert resp.json() == {"puzzle_id": None, "text": None}

@@ -24,6 +24,36 @@ for the full research/context behind the architecture.
   transcripts. No Postgres/Redis — this runs on one mini PC per room, and SQLite survives an
   orchestrator restart without an extra service to operate.
 
+## Game state and hint ladder (M2)
+
+- **`POST /dev/presence` and real LiveKit dispatch moved to M4, not M2.** The plan's milestone
+  sketch listed `/dev/presence` alongside the core session/hint API; in practice it depends on
+  MQTT debouncing and LiveKit dispatch, which don't exist until M4. M2 instead ships the
+  session/hint/mute/solved/end/reset/time_remaining/public_context/pending_nudge REST surface
+  that both the staff dashboard and the agent's tools call — everything that can be fully
+  unit-tested without LiveKit or MQTT in the loop. Presence just becomes another caller of
+  `POST /sessions` once it exists.
+- **Hint denials are HTTP 200 with `"ok": false` + a `denial_reason` enum** (`solved`,
+  `exhausted`, `rate_limited`, `unknown_puzzle`, `session_ended`), not HTTP error codes. These are
+  expected, routine outcomes the agent's tool has to branch on every call (e.g. "rate limited, ask
+  the player to look a bit longer first"), not server errors. The one real HTTP error is `404` for
+  an unknown `session_id`, since that indicates a setup problem (bad dispatch metadata), not a
+  normal game state.
+- **Proactive nudges only ever fire for a puzzle that has never had a hint requested
+  (`tier_unlocked == 0`).** Once a team has asked for a hint on a puzzle, further stagnation on it
+  is their call to make by asking again — an idle timer silently advancing the ladder would erode
+  the per-puzzle rate limit and the "ask before you get more" design. A delivered nudge reuses
+  `request_hint` itself (so it's indistinguishable from a player-requested tier-1 hint for rate
+  limiting purposes) and is delivered at-most-once via `SessionManager`'s poll-dedupe, since the
+  agent reaches it through a polling tool rather than a push channel (see agent-side notes, M3).
+- **SQLite writes are write-through, one row per session, whole-state JSON blob.** Games are
+  human-paced (a hint every tens of seconds at most), so there's no throughput reason to batch,
+  and writing on every mutation means an orchestrator crash/restart loses at most the in-flight
+  request — `SessionManager.start()` reloads every non-ended session from disk, so "the local game
+  timer keeps running regardless of network state" holds even across an orchestrator restart, not
+  just a LiveKit outage. `time_remaining_seconds()` is a pure function of `started_at` +
+  `duration_min`, so it's correct immediately on reload with no separate counter to resume.
+
 ## Python packaging
 
 - **One root `pyproject.toml`, not a multi-member uv workspace.** The plan sketch suggested
