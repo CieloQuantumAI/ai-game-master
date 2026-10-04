@@ -7,6 +7,7 @@ from orchestrator.game_state import (
     check_nudge,
     mark_solved,
     request_hint,
+    start_game,
     time_remaining_seconds,
 )
 from orchestrator.tests.conftest import EPOCH
@@ -147,3 +148,58 @@ def test_nudge_picks_lowest_order_puzzle_first(session, small_room):
     nudge = check_nudge(session, small_room, now=EPOCH + timedelta(seconds=61))
     assert nudge is not None
     assert nudge[0] == "puzzle_a"  # order=1, before puzzle_b's order=2
+
+
+def test_time_remaining_before_game_started_is_full_duration(small_room):
+    from orchestrator.game_state import SessionState, TeamInfo
+
+    not_started = SessionState(
+        session_id="s2",
+        room_id=small_room.room_id,
+        team=TeamInfo(team_name="Checked-in but not arrived", group_size=2),
+        duration_min=small_room.duration_min,
+    )
+    assert not_started.started_at is None
+    assert time_remaining_seconds(not_started, now=EPOCH) == small_room.duration_min * 60
+    # Still full duration even a long time "after" check-in -- the clock hasn't started.
+    assert time_remaining_seconds(not_started, now=EPOCH + timedelta(days=1)) == small_room.duration_min * 60
+
+
+def test_start_game_begins_the_countdown(small_room):
+    from orchestrator.game_state import SessionState, TeamInfo
+
+    fresh = SessionState(
+        session_id="s3",
+        room_id=small_room.room_id,
+        team=TeamInfo(team_name="Walking In Now", group_size=2),
+        duration_min=small_room.duration_min,
+    )
+    start_game(fresh, now=EPOCH)
+    assert fresh.started_at == EPOCH
+    assert time_remaining_seconds(fresh, now=EPOCH + timedelta(minutes=5)) == (small_room.duration_min - 5) * 60
+
+
+def test_start_game_is_idempotent(small_room):
+    from orchestrator.game_state import SessionState, TeamInfo
+
+    fresh = SessionState(
+        session_id="s4",
+        room_id=small_room.room_id,
+        team=TeamInfo(team_name="Walking In Now", group_size=2),
+        duration_min=small_room.duration_min,
+    )
+    start_game(fresh, now=EPOCH)
+    start_game(fresh, now=EPOCH + timedelta(minutes=10))  # e.g. a second presence pulse
+    assert fresh.started_at == EPOCH  # clock was not reset
+
+
+def test_nudge_never_fires_before_game_started(small_room):
+    from orchestrator.game_state import SessionState, TeamInfo
+
+    not_started = SessionState(
+        session_id="s5",
+        room_id=small_room.room_id,
+        team=TeamInfo(team_name="Checked-in but not arrived", group_size=2),
+        duration_min=small_room.duration_min,
+    )
+    assert check_nudge(not_started, small_room, now=EPOCH + timedelta(hours=1)) is None

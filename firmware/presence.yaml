@@ -1,0 +1,169 @@
+# Holmes presence sensor: ESP32 + HLK-LD2410 mmWave radar, flashed with ESPHome.
+#
+# Publishes directly to the same MQTT topics the orchestrator listens on
+# (holmes/presence, holmes/button) via explicit mqtt.publish actions, rather
+# than relying on ESPHome's auto-generated per-entity topic names -- keeps the
+# topic contract simple and stable regardless of how entities get renamed.
+#
+# See docs/hardware-install.md for wiring, flashing instructions, and a guide
+# to tuning the gate sensitivity / timeout numbers exposed below for your room.
+#
+# Secrets (wifi_ssid, wifi_password, api_encryption_key, ota_encryption_key,
+# mqtt_broker_host, mqtt_username, mqtt_password) live in a sibling
+# secrets.yaml that is NOT committed -- copy firmware/secrets.yaml.example.
+
+esphome:
+  name: holmes-presence
+  friendly_name: Holmes Presence Sensor
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: true
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret ota_encryption_key
+
+mqtt:
+  broker: !secret mqtt_broker_host
+  port: 1883
+  username: !secret mqtt_username
+  password: !secret mqtt_password
+  discovery: false
+  topic_prefix: holmes-presence-device # used only for ESPHome's own status/availability topics
+
+# --- LD2410 UART link ---
+# The module ships talking 256000 baud; parity/stop_bits MUST be NONE/1 or the
+# link will not sync. Use hardware UART pins (not software/bit-banged) at this
+# speed -- see docs/hardware-install.md for which GPIOs to wire.
+uart:
+  id: uart_ld2410
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: 256000
+  parity: NONE
+  stop_bits: 1
+
+ld2410:
+  uart_id: uart_ld2410
+  id: ld2410_radar
+
+binary_sensor:
+  # The one signal the orchestrator actually consumes: publishes "ON"/"OFF"
+  # straight to holmes/presence on every change. The orchestrator debounces
+  # this itself (PRESENCE_DEBOUNCE_SECONDS) -- this device reports raw state.
+  - platform: ld2410
+    has_target:
+      name: "Holmes Presence"
+      id: holmes_presence_target
+      on_state:
+        then:
+          - mqtt.publish:
+              topic: holmes/presence
+              payload: !lambda 'return x ? "ON" : "OFF";'
+    has_moving_target:
+      name: "Holmes Presence (moving)"
+    has_still_target:
+      name: "Holmes Presence (still)"
+
+  # Optional physical "ask Holmes" button, wired to a momentary switch to
+  # ground on GPIO4. Publishes the same way the mmWave sensor does, but to the
+  # button topic, and with no debounce (a press is already a discrete signal).
+  - platform: gpio
+    name: "Ask Holmes Button"
+    id: ask_holmes_button
+    pin:
+      number: GPIO4
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on_off: 20ms # basic contact-bounce filter
+    on_press:
+      then:
+        - mqtt.publish:
+            topic: holmes/button
+            payload: "ON"
+
+# Distance readouts -- not consumed by the orchestrator, but invaluable while
+# standing in the room tuning gate thresholds (watch these in the ESPHome logs
+# or Home Assistant while you walk the space, see hardware-install.md).
+sensor:
+  - platform: ld2410
+    moving_distance:
+      name: "Holmes Moving Distance"
+    still_distance:
+      name: "Holmes Still Distance"
+    moving_energy:
+      name: "Holmes Moving Energy"
+    still_energy:
+      name: "Holmes Still Energy"
+    detection_distance:
+      name: "Holmes Detection Distance"
+
+# Tunable numbers exposed as ESPHome entities so you can adjust them live
+# (via the ESPHome web server, `esphome logs`, or Home Assistant) instead of
+# re-flashing for every tweak. Gates 0-8 cover the sensor's 9 distance zones
+# (~0.75m each); g0/g1/g2 are shown explicitly below as a template -- repeat
+# the same `gN: {move_threshold: {...}, still_threshold: {...}}` shape for
+# g3 through g8 to tune the rest of the room's depth.
+number:
+  - platform: ld2410
+    timeout:
+      name: "Holmes Presence Timeout"
+      # Seconds of no detection before has_target drops to OFF. Keep this
+      # a few seconds shorter than PRESENCE_DEBOUNCE_SECONDS's partner concern
+      # on the way DOWN -- see hardware-install.md for the full interaction.
+    max_move_distance_gate:
+      name: "Holmes Max Move Distance Gate"
+    max_still_distance_gate:
+      name: "Holmes Max Still Distance Gate"
+    g0:
+      move_threshold:
+        name: "Holmes Gate 0 Move Threshold"
+      still_threshold:
+        name: "Holmes Gate 0 Still Threshold"
+    g1:
+      move_threshold:
+        name: "Holmes Gate 1 Move Threshold"
+      still_threshold:
+        name: "Holmes Gate 1 Still Threshold"
+    g2:
+      move_threshold:
+        name: "Holmes Gate 2 Move Threshold"
+      still_threshold:
+        name: "Holmes Gate 2 Still Threshold"
+
+select:
+  - platform: ld2410
+    distance_resolution:
+      name: "Holmes Distance Resolution"
+
+switch:
+  - platform: ld2410
+    engineering_mode:
+      name: "Holmes Engineering Mode"
+      # Turn on temporarily while tuning to get per-gate energy readings in
+      # the sensor list above; leave off for normal operation.
+
+button:
+  - platform: ld2410
+    factory_reset:
+      name: "Holmes Radar Factory Reset"
+  - platform: restart
+    name: "Holmes Device Restart"

@@ -14,6 +14,10 @@ uv.lock.tmp
 .env.*.local
 *.pem
 *.key
+firmware/secrets.yaml
+
+# --- ESPHome build artifacts ---
+firmware/.esphome/
 
 # --- Data (runtime, not source) ---
 orchestrator/data/*

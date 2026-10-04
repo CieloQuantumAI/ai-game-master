@@ -1,0 +1,34 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: orchestrator/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    env_file:
+      - .env.local
+    environment:
+      MQTT_ENABLED: "true"
+      MQTT_HOST: mosquitto
+      ORCHESTRATOR_HOST: 0.0.0.0
+      ORCHESTRATOR_DB_PATH: /app/orchestrator/data/holmes.sqlite3
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./orchestrator/data:/app/orchestrator/data
+      - ./rooms:/app/rooms:ro
+
+volumes:
+  mosquitto-data:
+  mosquitto-log:

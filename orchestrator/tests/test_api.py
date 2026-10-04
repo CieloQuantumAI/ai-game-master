@@ -60,6 +60,26 @@ def test_check_in_creates_session_with_rooms_puzzles(client: TestClient):
     assert len(body["puzzles"]) == 4
     assert all(p["tier_unlocked"] == 0 and not p["solved"] for p in body["puzzles"])
     assert body["time_remaining_seconds"] == pytest.approx(45 * 60, abs=2)
+    assert body["started"] is False  # checked in, but presence hasn't woken Holmes yet
+
+
+def test_start_endpoint_begins_the_countdown(client: TestClient, session_id: str):
+    before = client.get(f"/sessions/{session_id}").json()
+    assert before["started"] is False
+
+    resp = client.post(f"/sessions/{session_id}/start")
+    assert resp.status_code == 200
+    assert resp.json()["started"] is True
+
+    # calling it again (e.g. a second presence pulse) must not reset the timer
+    again = client.post(f"/sessions/{session_id}/start")
+    assert again.json()["time_remaining_seconds"] == pytest.approx(
+        resp.json()["time_remaining_seconds"], abs=2
+    )
+
+
+def test_start_unknown_session_is_404(client: TestClient):
+    assert client.post("/sessions/does-not-exist/start").status_code == 404
 
 
 def test_check_in_unknown_room_is_400(client: TestClient):
@@ -147,3 +167,61 @@ def test_pending_nudge_is_null_immediately_after_checkin(client: TestClient, ses
     resp = client.get(f"/sessions/{session_id}/pending_nudge")
     assert resp.status_code == 200
     assert resp.json() == {"puzzle_id": None, "text": None}
+
+
+def test_dev_presence_with_no_checked_in_team_is_a_noop(client: TestClient):
+    resp = client.post("/dev/presence")
+    assert resp.status_code == 200
+    assert resp.json() == {"woke_session_id": None}
+
+
+def test_dev_presence_without_livekit_configured_returns_503(client: TestClient, session_id: str):
+    # The test client fixture never sets LIVEKIT_URL/KEY/SECRET.
+    resp = client.post("/dev/presence")
+    assert resp.status_code == 503
+
+
+def test_dev_button_same_path_as_presence(client: TestClient, session_id: str):
+    resp = client.post("/dev/button")
+    assert resp.status_code == 503  # same LiveKitNotConfigured path, proving it's the same flow
+
+
+def test_dev_presence_pushes_wake_message_to_kiosk_websocket(
+    client: TestClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+):
+    import orchestrator.wake as wake_module
+
+    async def fake_create_room(settings, sid: str) -> str:
+        return f"holmes-{sid}"
+
+    monkeypatch.setattr(wake_module, "create_room_and_dispatch_agent", fake_create_room)
+    monkeypatch.setattr(wake_module, "mint_kiosk_token", lambda settings, sid: "fake-token")
+
+    with client.websocket_connect("/ws/kiosk") as ws:
+        resp = client.post("/dev/presence")
+        assert resp.status_code == 200
+        assert resp.json() == {"woke_session_id": session_id}
+
+        message = ws.receive_json()
+        assert message["type"] == "wake"
+        assert message["session_id"] == session_id
+        assert message["room_name"] == f"holmes-{session_id}"
+        assert message["token"] == "fake-token"
+        assert message["team_name"] == "The Testers"
+
+
+def test_staff_websocket_receives_session_started(
+    client: TestClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+):
+    import orchestrator.wake as wake_module
+
+    async def fake_create_room(settings, sid: str) -> str:
+        return f"holmes-{sid}"
+
+    monkeypatch.setattr(wake_module, "create_room_and_dispatch_agent", fake_create_room)
+    monkeypatch.setattr(wake_module, "mint_kiosk_token", lambda settings, sid: "fake-token")
+
+    with client.websocket_connect("/ws/staff") as ws:
+        client.post("/dev/presence")
+        message = ws.receive_json()
+        assert message == {"type": "session_started", "session_id": session_id}

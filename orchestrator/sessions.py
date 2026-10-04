@@ -18,6 +18,7 @@ from orchestrator.game_state import (
     check_nudge,
     mark_solved,
     request_hint,
+    start_game,
     time_remaining_seconds,
 )
 from orchestrator.room_content import RoomContent, RoomContentError, load_room
@@ -47,6 +48,11 @@ class SessionManager:
         # delivered this exact (puzzle_id, tier) pairing, so callers that poll
         # (the agent's background nudge check) get at-most-once delivery.
         self._delivered_nudges: dict[str, tuple[str, int]] = {}
+        # The most recently checked-in session still awaiting its wake trigger.
+        # This system serves one physical room at a time, so "which session does
+        # a presence/button event wake" is simply "whichever one is pending" --
+        # there's no ambiguity to resolve since only one team is ever mid-checkin.
+        self._pending_session_id: str | None = None
 
     async def start(self) -> None:
         await self._store.init()
@@ -77,7 +83,21 @@ class SessionManager:
             duration_min=room.duration_min,
         )
         self._sessions[session.session_id] = session
+        self._pending_session_id = session.session_id
         await self._store.save(session)
+        return session
+
+    def pending_session_id(self) -> str | None:
+        return self._pending_session_id
+
+    async def start_game(self, session_id: str) -> SessionState:
+        """Called by the wake/dispatch flow once presence fires (or staff starts
+        the game manually). Idempotent -- a repeat call never resets the clock."""
+        session = self.get(session_id)
+        start_game(session)
+        if self._pending_session_id == session_id:
+            self._pending_session_id = None
+        await self._save(session)
         return session
 
     def get(self, session_id: str) -> SessionState:

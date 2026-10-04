@@ -54,6 +54,20 @@ async def check_in(body: CheckInRequest, request: Request) -> SessionStatus:
     return SessionStatus.build(session, room, manager.time_remaining(session.session_id))
 
 
+@router.post("/{session_id}/start", response_model=SessionStatus)
+async def start_game(session_id: str, request: Request) -> SessionStatus:
+    """Called by the wake/dispatch flow once presence fires -- starts the
+    countdown timer. Idempotent. Staff can also call this directly to start a
+    game manually (e.g. hardware not installed yet, or a sensor misfire)."""
+    manager = _manager(request)
+    try:
+        session = await manager.start_game(session_id)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+    room = manager.room(session.room_id)
+    return SessionStatus.build(session, room, manager.time_remaining(session_id))
+
+
 @router.get("/{session_id}", response_model=SessionStatus)
 async def get_status(session_id: str, request: Request) -> SessionStatus:
     manager = _manager(request)

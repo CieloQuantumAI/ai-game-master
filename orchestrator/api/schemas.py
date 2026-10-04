@@ -34,6 +34,7 @@ class SessionStatus(BaseModel):
     player_names: list[str]
     duration_min: int
     time_remaining_seconds: float
+    started: bool
     muted: bool
     ended: bool
     puzzles: list[PuzzleStatus]
@@ -50,6 +51,7 @@ class SessionStatus(BaseModel):
             player_names=list(session.team.player_names),
             duration_min=session.duration_min,
             time_remaining_seconds=seconds_left,
+            started=session.started_at is not None,
             muted=session.muted,
             ended=session.ended,
             puzzles=[

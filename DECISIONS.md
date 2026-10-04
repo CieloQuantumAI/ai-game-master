@@ -94,6 +94,62 @@ for the full research/context behind the architecture.
   prompt gets its own judged assertion (visible individually in `pytest -m live_llm -v` output)
   rather than being checked in one aggregate loop.
 
+## Presence, wake, and LiveKit dispatch (M4)
+
+- **The game timer starts at wake, not at staff check-in.** `SessionState.started_at` is `None`
+  from `POST /sessions` (check-in) until `start_game()` runs as part of the wake flow -- a team can
+  be checked in minutes before they physically walk in and trip the presence sensor, and the
+  countdown must not run during that gap. `time_remaining_seconds()` returns the full duration
+  while `started_at is None`; `start_game()` is idempotent (a second presence pulse or button press
+  after the game has already started never resets the clock). This required revisiting the M2
+  `GameState` design (originally defaulted `started_at` to check-in time) -- worth calling out since
+  it's exactly the kind of thing that's easy to get wrong building state/hint-ladder logic before
+  the wake flow that drives it exists yet.
+- **One pending session at a time, tracked by the orchestrator, not looked up by room/device.**
+  `SessionManager._pending_session_id` is simply "whichever session was most recently checked in
+  and hasn't started yet." This system serves one physical room per orchestrator instance, so
+  there's never ambiguity about which session a presence/button event is for. A multi-room
+  deployment would need one orchestrator instance per room anyway (one MQTT broker topic
+  namespace, one kiosk) -- not a shared multi-tenant orchestrator -- so this stays simple
+  deliberately rather than generalizing for a case that doesn't apply.
+- **Room creation and agent dispatch happen atomically** via `CreateRoomRequest(agents=[...])`
+  (`orchestrator/dispatch.py`), not a separate `create_room` then `create_dispatch` call -- Holmes
+  is already configured to join before the kiosk's token even reaches the browser, rather than a
+  bare room racing a separate dispatch request. Every `livekit.api` shape used here (notably that
+  `CreateRoomRequest.agents` takes a list of `RoomAgentDispatch` directly, *not* wrapped in a
+  `RoomAgent` message, despite a same-named `RoomAgent` type existing in the SDK) was verified via
+  `inspect.signature`/runtime construction against the installed package -- mypy caught the
+  `RoomAgent`-wrapping mistake before it ever reached a real LiveKit server.
+- **Kiosk token grants `can_publish`/`can_subscribe` but not `can_publish_data`.** Kiosk state
+  (wake/sleep, and from M5 the portrait's animation state) travels over the orchestrator's own
+  WebSocket, not LiveKit room data messages, so the room grant stays minimal (mic in, Holmes's
+  voice out, nothing else).
+- **MQTT is off by default** (`MQTT_ENABLED=false`) so a bare `uv run uvicorn ...` or the test suite
+  never spends its run retrying a broker that was never started; docker-compose's orchestrator
+  service turns it on. `PresenceDebouncer` (continuous-presence-for-N-seconds, restarting on any
+  flicker) is unit-tested in isolation with a short debounce window; the real MQTT wiring
+  (`run_mqtt_listener`) is exercised against a real Mosquitto only by `scripts/smoke_test.py` (M9),
+  not in the unit suite, since that needs a real broker to mean anything.
+- **ESPHome firmware topics are explicit `mqtt.publish` actions** (`holmes/presence`,
+  `holmes/button`) rather than ESPHome's auto-generated per-entity topic names, so the topic
+  contract stays stable regardless of how entities get renamed on the device, and matches
+  `.env.example`'s `MQTT_PRESENCE_TOPIC`/`MQTT_BUTTON_TOPIC` defaults exactly.
+  **`firmware/presence.yaml` was validated against the real `esphome config` compiler** (installed
+  via `uv tool install esphome`), not just hand-checked against docs -- confirms every component
+  key (`ld2410` binary_sensor/sensor/number/select/switch/button fields, UART baud/parity/stop_bits)
+  is real and the file compiles to a valid configuration. Also swapped the OTA component from a
+  plain `password` to `encryption.key` on the compiler's own advice (same protection as the API
+  encryption key, without the extra flash/RAM a password-based OTA path costs).
+- **`/dev/presence` and `/dev/button` share one `_trigger_wake` helper** that maps
+  `LiveKitNotConfigured` to an HTTP 503 with a clear message, rather than a raw 500 traceback --
+  the most common reason this will fail in practice is "I haven't set up a LiveKit Cloud project
+  yet," which deserves a clear error, not a stack trace.
+- **docker-compose's orchestrator image builds from the repo's single root `pyproject.toml`**
+  (verified with a real `docker build`), so it also carries the agent's dependencies
+  (`livekit-agents` et al) even though the orchestrator doesn't import them -- the same tradeoff
+  noted under "Python packaging" below, now visible as a larger-than-strictly-necessary image. Not
+  worth splitting into two packages for a single-room mini PC; noted as a future optimization.
+
 ## Python packaging
 
 - **One root `pyproject.toml`, not a multi-member uv workspace.** The plan sketch suggested

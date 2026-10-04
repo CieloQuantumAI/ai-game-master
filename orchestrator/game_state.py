@@ -41,11 +41,16 @@ class TeamInfo:
 
 @dataclass
 class SessionState:
+    """started_at is None from staff check-in until the wake/dispatch flow calls
+    start_game() -- a team may be checked in minutes before they physically walk
+    in and trigger the presence sensor, and the countdown must not run during
+    that gap."""
+
     session_id: str
     room_id: str
     team: TeamInfo
     duration_min: int
-    started_at: datetime = field(default_factory=utcnow)
+    started_at: datetime | None = None
     muted: bool = False
     ended: bool = False
     puzzles: dict[str, PuzzleState] = field(default_factory=dict)
@@ -53,7 +58,7 @@ class SessionState:
     def puzzle_state(self, puzzle_id: str) -> PuzzleState:
         state = self.puzzles.get(puzzle_id)
         if state is None:
-            state = PuzzleState(puzzle_id=puzzle_id, last_progress_at=self.started_at)
+            state = PuzzleState(puzzle_id=puzzle_id, last_progress_at=self.started_at or utcnow())
             self.puzzles[puzzle_id] = state
         return state
 
@@ -77,10 +82,24 @@ class HintResult:
 
 
 def time_remaining_seconds(session: SessionState, now: datetime | None = None) -> float:
-    """Derived purely from started_at + duration_min - works with no network/LLM."""
+    """Derived purely from started_at + duration_min - works with no network/LLM.
+
+    Before the game has been started (started_at is None, i.e. the team has
+    checked in but presence hasn't woken Holmes yet), the full duration is
+    "remaining" -- the clock simply hasn't started ticking.
+    """
+    if session.started_at is None:
+        return float(session.duration_min * 60)
     now = now or utcnow()
     elapsed = (now - session.started_at).total_seconds()
     return max(0.0, session.duration_min * 60 - elapsed)
+
+
+def start_game(session: SessionState, now: datetime | None = None) -> None:
+    """Called once, by the wake/dispatch flow, when presence fires (or staff
+    manually starts the game). Idempotent: a second call never resets the clock."""
+    if session.started_at is None:
+        session.started_at = now or utcnow()
 
 
 def _effective_min_seconds_between_hints(room: RoomContent, puzzle_id: str) -> int:
@@ -169,7 +188,7 @@ def check_nudge(
     the normal cooldown, same leakage guarantees, same single-tier release).
     """
     now = now or utcnow()
-    if session.ended:
+    if session.ended or session.started_at is None:
         return None
     for puzzle in sorted(room.puzzles, key=lambda p: p.order):
         state = session.puzzles.get(puzzle.id)
