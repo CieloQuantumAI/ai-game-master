@@ -4,6 +4,37 @@ Non-obvious choices made while building Holmes, in the order they came up. Each 
 *why*, so you can judge whether it still holds if circumstances change. See the approved plan
 for the full research/context behind the architecture.
 
+## Documentation (M10)
+
+- **Verified `lk agent dev` against this repo's actual layout rather than assuming it "just
+  works" like the quickstart's single-file template.** `lk agent dev` takes an optional
+  `[entrypoint]` positional argument (confirmed via `lk agent dev --help` after installing the CLI
+  locally), so `uv run lk agent dev agent/agent.py` is the correct invocation for our
+  `agent/agent.py` layout (not root-level `agent.py`, which is what the quickstart template uses
+  and what bare `lk agent dev` with no argument assumes). Both this and the more directly-verified
+  `uv run python -m agent.agent dev` reach the identical, expected failure point
+  (`api-key is required`) with no real credentials configured here — confirming entrypoint
+  resolution works correctly before anything LiveKit-specific is reached. README leads with the
+  `python -m agent.agent` form since it's unambiguous about which Python environment runs it, and
+  notes the `lk agent dev` form as the equivalent the brief's definition-of-done wording expects.
+- **`docs/architecture.md`'s diagram is a Mermaid `flowchart` in a markdown fence**, not inline SVG
+  or a generated image -- this is a plain repo markdown file (GitHub and most markdown viewers
+  render Mermaid fences natively), not an HTML page with inline-SVG rendering machinery. Verified
+  bracket/quote/paren balance programmatically and fixed one real issue found this way: an earlier
+  draft nested literal parentheses inside `[("...")]`-cylinder-shaped node labels (e.g. "provider(s)"
+  inside an already-paren-delimited shape), which risks confusing Mermaid's shape-delimiter
+  parsing; rewritten to avoid parens inside already-paren-shaped labels.
+- **`docs/handoff-checklist.md` explicitly flags that NFC was not implemented**, even though the
+  original brief mentioned "button / NFC" as alternatives -- the firmware ships the physical button
+  (publishing to the same generic `holmes/button` MQTT topic an NFC reader would also use) but not
+  an actual NFC reader component. Calling this out explicitly, rather than letting "button / NFC"
+  in earlier docs imply both were built, is the kind of gap that's easy to paper over with vague
+  language and shouldn't be.
+- **`docs/privacy-notice.md` and the "Security and legal" section of the handoff checklist are
+  explicit that this is not legal advice.** Recording-consent requirements vary significantly by
+  jurisdiction (notably two-party-consent regions), and a generic template claiming to be
+  sufficient everywhere would be irresponsible to ship as if it were a solved problem.
+
 ## Architecture
 
 - **Orchestrator owns `GameState`; the agent never does.** The LiveKit agent's tools
