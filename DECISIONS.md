@@ -349,6 +349,22 @@ for the full research/context behind the architecture.
   `pytest -m live_llm` runs the full agent-behavior/red-team suite when keys are available.
 - Hint-ladder and leakage tests are plain-Python/pytest against orchestrator code only — no
   LiveKit, no network, no LLM — so they run everywhere, always.
+- **(M9) `scripts/smoke_test.py` adapts to whether LiveKit is configured, rather than requiring
+  it.** It always boots a real orchestrator subprocess (temp SQLite DB, MQTT disabled) and runs a
+  full scripted game through the REST API -- check-in, presence, leakage check, the hint ladder
+  (including proving the rate limit actually blocks a second immediate request) for every puzzle
+  in `manor.json`, solving, ending. It reads `/health`'s `livekit_configured` field (M7) to decide
+  which of two paths to verify: with real credentials, that presence actually creates a room,
+  dispatches the agent, and the kiosk receives a `"wake"` message over a real WebSocket connection
+  to `/ws/kiosk`; without them, that the same attempt fails cleanly (503, not a crash) and that the
+  kiosk WebSocket's heartbeat still proves the channel itself is healthy. This means the smoke test
+  is honest in both environments and runs in CI (which has no LiveKit credentials either) rather
+  than being a local-only, credentials-required script.
+- **The kiosk WebSocket contract is verified directly via the `websockets` package**, not by
+  driving the actual kiosk frontend -- this tests the real wire protocol the kiosk's
+  `useOrchestratorSocket` depends on without needing Node/a browser in CI. Rendering/visual
+  correctness of the kiosk itself was checked separately and manually during M5/M6 (one-time
+  headless-Chromium walkthroughs, not a kept dependency or CI step) -- see those sections above.
 
 ## Safety/privacy
 

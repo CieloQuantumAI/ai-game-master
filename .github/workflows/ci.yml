@@ -26,6 +26,8 @@ jobs:
         run: uv run python scripts/validate_rooms.py
       - name: Unit tests (no live API keys required)
         run: uv run pytest
+      - name: Smoke test (boots the orchestrator, runs a full scripted game)
+        run: uv run python scripts/smoke_test.py
 
   frontend:
     runs-on: ubuntu-latest
