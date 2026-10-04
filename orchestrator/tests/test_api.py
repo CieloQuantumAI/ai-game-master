@@ -120,6 +120,62 @@ def test_mark_solved_blocks_further_hints(client: TestClient, session_id: str):
     assert puzzle["solved"] is True
 
 
+def test_first_hint_pushes_amused_emotion_to_kiosk(client: TestClient, session_id: str):
+    with client.websocket_connect("/ws/kiosk") as ws:
+        client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")
+        assert ws.receive_json() == {"type": "emotion", "emotion": "amused"}
+
+
+def test_rate_limited_hint_pushes_impatient_emotion_to_kiosk(client: TestClient, session_id: str):
+    client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")  # tier 1, starts cooldown
+    with client.websocket_connect("/ws/kiosk") as ws:
+        client.post(f"/sessions/{session_id}/puzzles/scorched_letter/hint")  # rate-limited
+        assert ws.receive_json() == {"type": "emotion", "emotion": "impatient"}
+
+
+def test_solving_every_puzzle_pushes_triumphant_and_notifies_staff(client: TestClient, session_id: str):
+    status = client.get(f"/sessions/{session_id}").json()
+    puzzle_ids = [p["id"] for p in status["puzzles"]]
+
+    with (
+        client.websocket_connect("/ws/kiosk") as kiosk_ws,
+        client.websocket_connect("/ws/staff") as staff_ws,
+    ):
+        for puzzle_id in puzzle_ids[:-1]:
+            client.post(f"/sessions/{session_id}/puzzles/{puzzle_id}/solved")
+        client.post(f"/sessions/{session_id}/puzzles/{puzzle_ids[-1]}/solved")
+
+        assert kiosk_ws.receive_json() == {"type": "emotion", "emotion": "triumphant"}
+        assert staff_ws.receive_json() == {"type": "all_solved", "session_id": session_id}
+
+
+def test_end_session_pushes_sleep_to_kiosk_and_staff(client: TestClient, session_id: str):
+    with (
+        client.websocket_connect("/ws/kiosk") as kiosk_ws,
+        client.websocket_connect("/ws/staff") as staff_ws,
+    ):
+        client.post(f"/sessions/{session_id}/end")
+        assert kiosk_ws.receive_json() == {"type": "sleep", "session_id": session_id}
+        assert staff_ws.receive_json() == {"type": "session_ended", "session_id": session_id}
+
+
+def test_agent_state_relay_reaches_kiosk(client: TestClient, session_id: str):
+    with client.websocket_connect("/ws/kiosk") as ws:
+        resp = client.post(f"/sessions/{session_id}/agent_state", json={"state": "listening"})
+        assert resp.status_code == 204
+        assert ws.receive_json() == {"type": "agent_state", "state": "listening"}
+
+
+def test_agent_state_unknown_session_is_404(client: TestClient):
+    resp = client.post("/sessions/does-not-exist/agent_state", json={"state": "idle"})
+    assert resp.status_code == 404
+
+
+def test_agent_state_rejects_invalid_state_value(client: TestClient, session_id: str):
+    resp = client.post(f"/sessions/{session_id}/agent_state", json={"state": "nonsense"})
+    assert resp.status_code == 422
+
+
 def test_mute_endpoint(client: TestClient, session_id: str):
     assert client.post(f"/sessions/{session_id}/mute", json={"muted": True}).status_code == 204
     assert client.get(f"/sessions/{session_id}").json()["muted"] is True

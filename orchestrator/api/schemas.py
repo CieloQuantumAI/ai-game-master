@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from orchestrator.game_state import HintDenialReason, SessionState
 from orchestrator.room_content import RoomContent
+
+AgentState = Literal["idle", "listening", "thinking", "speaking"]
+
+
+class AgentStateRequest(BaseModel):
+    state: AgentState
 
 
 class CheckInRequest(BaseModel):

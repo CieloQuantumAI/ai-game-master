@@ -23,7 +23,7 @@ from livekit.agents import (
     cli,
     room_io,
 )
-from livekit.agents.voice.events import ConversationItemAddedEvent
+from livekit.agents.voice.events import AgentStateChangedEvent, ConversationItemAddedEvent
 
 from agent.config import AgentSettings
 from agent.providers import build_llm, build_noise_cancellation, build_stt, build_tts
@@ -131,6 +131,14 @@ def build_server() -> AgentServer:
                 role = getattr(ev.item, "role", None)
                 if text and role:
                     asyncio.create_task(client.append_transcript_line(role, text))
+
+        @session.on("agent_state_changed")
+        def _on_agent_state(ev: AgentStateChangedEvent) -> None:
+            # Relayed to the kiosk's portrait state machine (see
+            # docs/architecture.md). "initializing" is skipped -- the kiosk
+            # treats the pre-greeting period as still "waking", not "idle".
+            if ev.new_state != "initializing":
+                asyncio.create_task(client.push_agent_state(ev.new_state))
 
         nudge_task = asyncio.create_task(
             _nudge_poll_loop(session, client, settings.nudge_poll_interval_seconds)

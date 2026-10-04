@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     orchestrator_base_url: str = "http://localhost:8000"
     orchestrator_db_path: Path = REPO_ROOT / "orchestrator" / "data" / "holmes.sqlite3"
     rooms_dir: Path = REPO_ROOT / "rooms"
+    # The kiosk/staff WebSocket connectivity signal depends on *some* traffic
+    # arriving periodically even when nothing game-related is happening.
+    ws_heartbeat_seconds: float = 5.0
 
     # --- MQTT ---
     # Off by default so tests/dev-without-hardware don't spend the process

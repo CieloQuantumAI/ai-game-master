@@ -24,6 +24,16 @@ from orchestrator.ws import ConnectionHub
 logger = logging.getLogger("orchestrator.app")
 
 
+async def _heartbeat_loop(hub: ConnectionHub, interval_seconds: float) -> None:
+    """Keeps both WebSocket channels producing traffic even when nothing
+    game-related is happening, so the kiosk/staff clients' own staleness
+    detection (their reconnect logic) has something to go on."""
+    while True:
+        await asyncio.sleep(interval_seconds)
+        await hub.send_to_kiosk({"type": "ping"})
+        await hub.send_to_staff({"type": "ping"})
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -41,10 +51,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mqtt_task: asyncio.Task[None] | None = None
         if settings.mqtt_enabled:
             mqtt_task = asyncio.create_task(run_mqtt_listener(settings, manager, hub))
+        heartbeat_task = asyncio.create_task(_heartbeat_loop(hub, settings.ws_heartbeat_seconds))
 
         try:
             yield
         finally:
+            heartbeat_task.cancel()
             if mqtt_task is not None:
                 mqtt_task.cancel()
                 try:

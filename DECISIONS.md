@@ -150,6 +150,55 @@ for the full research/context behind the architecture.
   noted under "Python packaging" below, now visible as a larger-than-strictly-necessary image. Not
   worth splitting into two packages for a single-room mini PC; noted as a future optimization.
 
+## Kiosk portrait and state machine (M5)
+
+- **Kiosk state is the combination of three independent signals, not one flat enum fed by one
+  channel**: lifecycle (`dormant`/`waking`/`awake`/`sleeping`, driven by `wake`/`sleep` messages),
+  agent activity (`idle`/`listening`/`thinking`/`speaking`, relayed from the agent's own
+  `AgentSession` `agent_state_changed` event via a new `POST /sessions/{id}/agent_state` ->
+  WebSocket relay), and a transient emotion overlay (`amused`/`impatient`/`triumphant`) that
+  preempts whichever base state was showing for ~3s after a real game event, then reverts. See
+  `kiosk/src/stateMachine.ts`.
+- **Emotions are triggered by orchestrator code reacting to real game events, never by the LLM.**
+  `amused` fires on a fresh tier-1 hint, `impatient` on a rate-limited/exhausted hint denial, and
+  `triumphant` when the last puzzle is marked solved (`all_solved()`) -- all decided in
+  `orchestrator/api/sessions.py` from facts the orchestrator already has, not from asking the LLM
+  to judge its own mood. This keeps the portrait's expressiveness grounded in truth about the game
+  rather than adding a tool the LLM could misuse to manufacture a mood.
+- **"waking" holds for a fixed duration (2.5s) regardless of what agent-state/emotion messages
+  arrive during it.** The wake flourish is a deliberate theatrical beat; interrupting it mid-flash
+  because the agent reached "listening" in 800ms would look broken, not responsive. Messages
+  arriving during that window still update internal state (`agentActivity`/`emotion`), so whatever
+  was most recent becomes visible the instant lifecycle flips to `awake` -- nothing is lost, just
+  deferred. (This exact behavior is what a first attempt at visual verification mistook for a CSS
+  bug -- see below.)
+- **Visual verification used a one-time headless Playwright script** (install, screenshot every
+  state via a stubbed WebSocket feeding synthetic orchestrator messages, delete the script and
+  uninstall the dependency afterward) rather than keeping Playwright as a project dependency --
+  there's no ongoing kiosk E2E suite planned (M9's CI is lint/typecheck/build for the frontends),
+  so it wasn't worth the permanent weight. This is also what caught a real bug before it shipped:
+  the first vignette implementation (a `radial-gradient` with percentage color stops) was nearly
+  invisible on a portrait-orientation (narrow, tall) box, because percentage stops in a
+  `radial-gradient` are relative to the farthest-corner distance, which for a narrow box is much
+  larger than the distance to the left/right edges -- most of the color ramp fell outside the
+  visible area. Switched to a `box-shadow: inset` vignette instead, which doesn't have that
+  aspect-ratio sensitivity.
+- **The mouth-animation overlay position is an approximation**, not measured against the actual
+  source photos pixel-by-pixel -- it's a soft, low-opacity glow near the lower face, deliberately
+  subtle enough that imprecise placement doesn't read as obviously wrong. Precise placement (or a
+  real viseme system) is a "real animation loops" handoff item.
+- **`AvatarProvider` is a factory (`getAvatarProvider()`) selecting between `LocalLoopProvider`
+  (default) and `VendorAvatarProvider` via `VITE_AVATAR_PROVIDER`.** The vendor adapter is a
+  documented stub, not a working integration against a real paid vendor account (none exists for
+  this build) -- it currently just renders `LocalLoopProvider`, with the exact integration shape
+  (vendor `AvatarSession` on the agent side, subscribing to the resulting video track on the kiosk
+  side, `isInteracting`-gated to avoid streaming cost during downtime) documented inline for
+  whoever wires up a real vendor later.
+- **Known, accepted, low-priority dev dependency advisory**: `npm audit` flags the `vite`/`esbuild`
+  dev-server CORS issue (moderate severity, dev-server-only, not applicable to the built static
+  kiosk the mini PC actually serves). Fixing it means a Vite 6 major-version bump, which is out of
+  scope for this milestone; noted here rather than silently ignored.
+
 ## Python packaging
 
 - **One root `pyproject.toml`, not a multi-member uv workspace.** The plan sketch suggested

@@ -14,6 +14,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 
 from orchestrator.api.schemas import (
+    AgentStateRequest,
     CheckInRequest,
     HintResponse,
     MuteRequest,
@@ -25,14 +26,20 @@ from orchestrator.api.schemas import (
     TranscriptAppendRequest,
     TranscriptLine,
 )
+from orchestrator.game_state import all_solved
 from orchestrator.room_content import RoomContentError
 from orchestrator.sessions import CheckInInfo, SessionManager, SessionNotFound
+from orchestrator.ws import ConnectionHub
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
 def _manager(request: Request) -> SessionManager:
     return request.app.state.session_manager
+
+
+def _hub(request: Request) -> ConnectionHub:
+    return request.app.state.hub
 
 
 @router.post("", response_model=SessionStatus)
@@ -111,11 +118,21 @@ async def public_context(session_id: str, request: Request) -> PublicContextResp
 
 @router.post("/{session_id}/puzzles/{puzzle_id}/hint", response_model=HintResponse)
 async def give_hint(session_id: str, puzzle_id: str, request: Request) -> HintResponse:
+    """Also nudges the kiosk's portrait with a brief emotion flourish -- tied to
+    real game events (a denial vs. a fresh tier-1 hint), not an LLM's mood, so it
+    stays truthful to what's actually happening without adding any new tool the
+    LLM could misuse."""
     manager = _manager(request)
     try:
         result = await manager.request_hint(session_id, puzzle_id)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc
+
+    if result.ok and result.tier == 1:
+        await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "amused"})
+    elif not result.ok and result.denial_reason in ("rate_limited", "exhausted"):
+        await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "impatient"})
+
     return HintResponse(**result.__dict__)
 
 
@@ -126,6 +143,12 @@ async def mark_solved(session_id: str, puzzle_id: str, request: Request) -> None
         await manager.mark_solved(session_id, puzzle_id)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc
+
+    session = manager.get(session_id)
+    room = manager.room(session.room_id)
+    if all_solved(session, room):
+        await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "triumphant"})
+        await _hub(request).send_to_staff({"type": "all_solved", "session_id": session_id})
 
 
 @router.post("/{session_id}/mute", status_code=204)
@@ -144,6 +167,24 @@ async def end_session(session_id: str, request: Request) -> None:
         await manager.end_session(session_id)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc
+    await _hub(request).send_to_kiosk({"type": "sleep", "session_id": session_id})
+    await _hub(request).send_to_staff({"type": "session_ended", "session_id": session_id})
+
+
+@router.post("/{session_id}/agent_state", status_code=204)
+async def post_agent_state(session_id: str, body: AgentStateRequest, request: Request) -> None:
+    """Relayed by the agent process from AgentSession's agent_state_changed event
+    (idle/listening/thinking/speaking) -- the orchestrator doesn't interpret this,
+    it's a pure pass-through to the kiosk's portrait state machine, since the
+    conversation (and thus the agent's own state) lives in the agent process, not
+    here. Not persisted; a missed message just means the kiosk's portrait is one
+    state behind for a moment, not a correctness issue."""
+    manager = _manager(request)
+    try:
+        manager.get(session_id)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+    await _hub(request).send_to_kiosk({"type": "agent_state", "state": body.state})
 
 
 @router.post("/{session_id}/reset", response_model=SessionStatus)

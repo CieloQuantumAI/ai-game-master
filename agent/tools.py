@@ -74,6 +74,19 @@ class OrchestratorClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def push_agent_state(self, state: str) -> None:
+        """Best-effort relay of AgentSession's own idle/listening/thinking/speaking
+        state to the kiosk (via the orchestrator's WebSocket hub) for the portrait
+        state machine. A dropped message just leaves the portrait one state behind
+        for a moment -- never worth failing the conversation over."""
+        try:
+            resp = await self._http.post(
+                f"/sessions/{self._session_id}/agent_state", json={"state": state}
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError:
+            logger.warning("failed to push agent state %r (continuing)", state, exc_info=True)
+
     async def append_transcript_line(self, role: str, text: str) -> None:
         """Best-effort: transcripts are an optional feature, never worth failing
         the conversation over, so network/HTTP errors are logged and swallowed."""
