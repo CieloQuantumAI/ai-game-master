@@ -1,0 +1,83 @@
+{
+  "room_id": "manor",
+  "title": "The Blackwood Manor Affair",
+  "synopsis": "Lord Blackwood has vanished from his study on the eve of reading his will aloud, leaving behind a locked desk, a scorched letter, and a houseful of relatives who all claim innocence. The team has 45 minutes to follow the clues he left behind before the will is read without him.",
+  "duration_min": 45,
+  "min_seconds_between_hints": 45,
+  "nudge_after_seconds": 180,
+  "intro_remarks": [
+    "a scorched letter on the writing desk",
+    "the portrait of the late Lady Blackwood hanging slightly askew",
+    "a conservatory thick with orchids and, I daresay, secrets"
+  ],
+  "puzzles": [
+    {
+      "id": "scorched_letter",
+      "order": 1,
+      "public_description": "A letter on the writing desk has been partly burned. The surviving fragment is covered in a neat row of numbers rather than words.",
+      "tiers": [
+        {
+          "text": "Lord Blackwood was fond of saying a gentleman's library holds the key to his character. Tell me, does anything on his shelves share its numbering with that letter?"
+        },
+        {
+          "text": "Consider the numbers as coordinates rather than a code outright: a book, a page, a word. His well-thumbed atlas sits second from the left on the middle shelf."
+        },
+        {
+          "text": "Take the atlas, second shelf, second from the left. The first number is the page, the second the line, the third the word on that line. Read those words in order and you shall have your sentence.",
+          "is_solution": true
+        }
+      ]
+    },
+    {
+      "id": "askew_portrait",
+      "order": 2,
+      "public_description": "Lady Blackwood's portrait hangs noticeably crooked beside the fireplace, though no draft could account for it.",
+      "tiers": [
+        {
+          "text": "I have found that paintings are rarely crooked by accident in a house such as this. Have you looked behind it, rather than merely at it?"
+        },
+        {
+          "text": "Behind the frame you will find more than wallpaper. A small safe, I'd wager, wants a combination -- and this household is fond of dates it cannot bear to forget."
+        },
+        {
+          "text": "The safe's dial wants Lady Blackwood's wedding date, the very one carved into the fireplace mantel: 14-06-1887.",
+          "is_solution": true
+        }
+      ]
+    },
+    {
+      "id": "conservatory_key",
+      "order": 3,
+      "public_description": "The conservatory holds a dozen potted orchids, one of which looks freshly disturbed, its soil darker than the rest.",
+      "tiers": [
+        {
+          "text": "Orchids are not, in my experience, in the habit of burying things for us. Perhaps one pot has been visited more recently than the others."
+        },
+        {
+          "text": "Feel beneath the soil of the orchid nearest the south-facing window -- gently, if you please, Lord Blackwood was fond of that plant."
+        },
+        {
+          "text": "Beneath that orchid's soil sits a small brass key, wrapped in oilcloth to keep it from rust.",
+          "is_solution": true
+        }
+      ]
+    },
+    {
+      "id": "desk_drawer",
+      "order": 4,
+      "public_description": "The writing desk's lower drawer is locked tight and does not match any key found so far in the room.",
+      "tiers": [
+        {
+          "text": "A desk drawer and a safe are two different puzzles, my friends -- do be sure you are trying the right key in the right lock."
+        },
+        {
+          "text": "The brass key from the conservatory was cut for a smaller lock than the safe. Try it upon the writing desk instead."
+        },
+        {
+          "text": "The brass key opens the desk's lower drawer, revealing Lord Blackwood's true will and the name of where he has gone to ground.",
+          "is_solution": true
+        }
+      ]
+    }
+  ]
+}

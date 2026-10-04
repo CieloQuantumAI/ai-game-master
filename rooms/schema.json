@@ -1,0 +1,107 @@
+{
+  "$id": "https://holmes.local/schemas/room.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Holmes Room Content",
+  "description": "Static puzzle content for one escape room. Loaded and validated by the orchestrator. Hint text below tier 1 of each puzzle is never sent to the LLM until the orchestrator's hint-ladder logic approves it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["room_id", "title", "duration_min", "puzzles"],
+  "properties": {
+    "room_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Stable slug, must match the filename (rooms/<room_id>.json)."
+    },
+    "title": {
+      "type": "string",
+      "description": "Display name of the room, e.g. 'The Blackwood Manor Affair'."
+    },
+    "synopsis": {
+      "type": "string",
+      "description": "One-paragraph flavor/premise. Safe to show the LLM as scene-setting context."
+    },
+    "duration_min": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 180,
+      "description": "Total game length in minutes, used for the countdown timer."
+    },
+    "min_seconds_between_hints": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 45,
+      "description": "Room-wide default cooldown between hints for the same puzzle. Puzzles may override."
+    },
+    "nudge_after_seconds": {
+      "type": "integer",
+      "minimum": 30,
+      "default": 180,
+      "description": "Room-wide default: if a puzzle has seen no hint request and no solve for this long, Holmes may offer an unprompted tier-1 nudge. Puzzles may override."
+    },
+    "intro_remarks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Optional pool of scene-specific lines Holmes may draw on while greeting a team (flavor only, not hints)."
+    },
+    "puzzles": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/puzzle" }
+    }
+  },
+  "$defs": {
+    "puzzle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "public_description", "tiers"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+$",
+          "description": "Stable slug, unique within the room. This is the only puzzle identifier ever exposed to the LLM via tool calls."
+        },
+        "order": {
+          "type": "integer",
+          "description": "Display/authoring order on the staff dashboard. Does not gate solve order."
+        },
+        "public_description": {
+          "type": "string",
+          "description": "What the puzzle looks like to a player. Safe to show the LLM at all times. MUST NOT contain the solution or any future-tier content."
+        },
+        "min_seconds_between_hints": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Overrides the room-wide default for this puzzle."
+        },
+        "nudge_after_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "description": "Overrides the room-wide default for this puzzle."
+        },
+        "tiers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "description": "Ordered ladder from subtlest nudge to most direct. Only tiers up to the one actually unlocked are ever released to the LLM, and only through the give_hint tool result at the moment of release.",
+          "items": { "$ref": "#/$defs/tier" }
+        }
+      }
+    },
+    "tier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The hint text Holmes will say, in-character, when this tier is released."
+        },
+        "is_solution": {
+          "type": "boolean",
+          "default": false,
+          "description": "Marks the final, answer-revealing tier. Staff tools surface this distinctly (e.g. a confirmation step) before it is ever spoken."
+        }
+      }
+    }
+  }
+}
