@@ -1,13 +1,46 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from orchestrator.app import create_app
+from orchestrator.config import Settings
 from orchestrator.game_state import SessionState, TeamInfo
 from orchestrator.room_content import Puzzle, RoomContent, Tier
 
 EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    settings = Settings(
+        orchestrator_db_path=tmp_path / "test.sqlite3",
+        rooms_dir=REPO_ROOT / "rooms",
+    )
+    app = create_app(settings)
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def session_id(client: TestClient) -> str:
+    resp = client.post(
+        "/sessions",
+        json={
+            "room_id": "manor",
+            "team_name": "The Testers",
+            "group_size": 3,
+            "occasion": "birthday",
+            "player_names": ["Ada", "Grace"],
+        },
+    )
+    assert resp.status_code == 200
+    return resp.json()["session_id"]
 
 
 @pytest.fixture

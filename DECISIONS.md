@@ -199,6 +199,45 @@ for the full research/context behind the architecture.
   kiosk the mini PC actually serves). Fixing it means a Vite 6 major-version bump, which is out of
   scope for this milestone; noted here rather than silently ignored.
 
+## Staff dashboard (M6)
+
+- **Passcode gate is a frontend-only check against `POST /auth/staff/verify`**, not a token/header
+  required on every subsequent API call. The staff tablet sits on the same trusted local network
+  as everything else (same model already used for Mosquitto's `allow_anonymous true`); the goal is
+  keeping a curious guest from picking up the tablet and pressing buttons, not resisting a
+  network-level attacker. The passcode itself never ships in the frontend bundle -- the SPA asks
+  the orchestrator "is this correct?" (constant-time compare via `secrets.compare_digest`) and
+  remembers a boolean in `sessionStorage` (survives reloads during a shift, forgotten when the
+  tab/browser actually closes).
+- **A new `current_session_id` concept, separate from `pending_session_id`.** `pending_session_id`
+  (M4) is cleared the moment a game starts, since it only means "awaiting wake." The staff
+  dashboard needs to recover "what game is running" after a page reload at *any* point in a
+  session's lifecycle (awaiting wake, in progress, even right up to the moment it ends), so
+  `SessionManager` now tracks both: `current_session_id` is set on check-in and only cleared on
+  `end_session`. `GET /sessions/current` (declared before the `/{session_id}` routes so "current"
+  is never swallowed as a path parameter) is what the dashboard calls on load.
+- **Live status uses 3s polling (`GET /sessions/{id}`), not a WebSocket push of full state.** The
+  staff `/ws/staff` channel exists (from M4/M5: `session_started`/`session_ended`/`all_solved`/
+  `ping`) and is used, but only as an "something changed, refetch now" nudge so those three events
+  feel instant -- the countdown timer and puzzle tiers are simple polling plus a client-side
+  per-second tick between polls for a smooth display. Simpler and just as correct as pushing every
+  tick over the wire, for a tablet UI.
+- **"Send hint now" calls the exact same `POST .../hint` endpoint the agent's `give_hint` tool
+  calls** -- same tier order, same rate limit, same leakage guarantees. There is no separate
+  staff-only hint-ladder bypass; staff requesting a hint is indistinguishable from the agent
+  requesting one, which is the correct behavior (a human game master taking over should still
+  respect the puzzle's designed pacing, or use "Mark solved" directly if they want to skip ahead).
+- **Visual verification against a real (non-mocked) orchestrator**, not just the kiosk's synthetic
+  WebSocket approach -- the staff dashboard's logic (forms, polling, button state) has no LiveKit
+  dependency, so the full check-in -> live-status -> send-hint -> mark-solved loop was exercised
+  against the actual FastAPI app and `manor.json` content. This caught two real things: a CORS
+  configuration gap (fixed by adding `CORSMiddleware` with a permissive policy, matching the
+  system's local-network trust model) and disabled buttons that were functionally disabled but
+  visually identical to enabled ones (fixed by threading a `disabled` flag into the shared
+  `buttonStyle()` helper for an opacity/cursor change). Also incidentally confirmed the session
+  persistence/recovery path works: killing and restarting the orchestrator mid-test correctly
+  recovered the in-progress "Script Test" session from SQLite via `current_session_id`.
+
 ## Python packaging
 
 - **One root `pyproject.toml`, not a multi-member uv workspace.** The plan sketch suggested

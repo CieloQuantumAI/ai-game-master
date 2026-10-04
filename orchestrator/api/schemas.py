@@ -16,6 +16,18 @@ class AgentStateRequest(BaseModel):
     state: AgentState
 
 
+class CurrentSessionResponse(BaseModel):
+    session_id: str | None = None
+
+
+class PublicConfigResponse(BaseModel):
+    transcripts_enabled: bool
+
+
+class StaffVerifyRequest(BaseModel):
+    passcode: str
+
+
 class CheckInRequest(BaseModel):
     room_id: str
     team_name: str

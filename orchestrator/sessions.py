@@ -53,11 +53,17 @@ class SessionManager:
         # a presence/button event wake" is simply "whichever one is pending" --
         # there's no ambiguity to resolve since only one team is ever mid-checkin.
         self._pending_session_id: str | None = None
+        # Unlike _pending_session_id (cleared once the game starts), this stays
+        # set for the session's whole lifetime so the staff dashboard can
+        # recover "what's the current game" after a page reload, whether it's
+        # still awaiting wake or already in progress. Cleared on end_session.
+        self._current_session_id: str | None = None
 
     async def start(self) -> None:
         await self._store.init()
         for session in await self._store.load_active():
             self._sessions[session.session_id] = session
+            self._current_session_id = session.session_id
 
     def room(self, room_id: str) -> RoomContent:
         if room_id not in self._rooms:
@@ -84,11 +90,15 @@ class SessionManager:
         )
         self._sessions[session.session_id] = session
         self._pending_session_id = session.session_id
+        self._current_session_id = session.session_id
         await self._store.save(session)
         return session
 
     def pending_session_id(self) -> str | None:
         return self._pending_session_id
+
+    def current_session_id(self) -> str | None:
+        return self._current_session_id
 
     async def start_game(self, session_id: str) -> SessionState:
         """Called by the wake/dispatch flow once presence fires (or staff starts
@@ -129,6 +139,8 @@ class SessionManager:
     async def end_session(self, session_id: str) -> None:
         session = self.get(session_id)
         session.ended = True
+        if self._current_session_id == session_id:
+            self._current_session_id = None
         await self._save(session)
 
     async def reset_session(self, session_id: str) -> SessionState:

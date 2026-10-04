@@ -11,7 +11,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 
+from orchestrator.api.auth import router as auth_router
+from orchestrator.api.config import router as config_router
 from orchestrator.api.dev import router as dev_router
 from orchestrator.api.rooms import router as rooms_router
 from orchestrator.api.sessions import router as sessions_router
@@ -65,9 +68,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     pass
 
     app = FastAPI(title="Holmes Orchestrator", lifespan=lifespan)
+    # The kiosk and staff SPAs are served from their own ports (and, on the
+    # mini PC, the kiosk's own origin) -- all trusted local-network clients by
+    # design (see docs/hardware-install.md), so a permissive CORS policy
+    # matches the rest of this system's "simple, local-network trust" model
+    # rather than enumerating every dev/prod origin.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.include_router(sessions_router)
     app.include_router(rooms_router)
     app.include_router(dev_router)
+    app.include_router(auth_router)
+    app.include_router(config_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from orchestrator.api.schemas import (
     AgentStateRequest,
     CheckInRequest,
+    CurrentSessionResponse,
     HintResponse,
     MuteRequest,
     NudgeResponse,
@@ -59,6 +60,17 @@ async def check_in(body: CheckInRequest, request: Request) -> SessionStatus:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     room = manager.room(session.room_id)
     return SessionStatus.build(session, room, manager.time_remaining(session.session_id))
+
+
+@router.get("/current", response_model=CurrentSessionResponse)
+async def get_current_session(request: Request) -> CurrentSessionResponse:
+    """Lets the staff dashboard recover "what game is running" after a page
+    reload -- unlike /dev/presence's pending_session_id (cleared once a game
+    starts), this stays set for the session's whole lifetime. Declared before
+    the /{session_id} routes below so "current" is never swallowed as a
+    session_id path parameter."""
+    manager = _manager(request)
+    return CurrentSessionResponse(session_id=manager.current_session_id())
 
 
 @router.post("/{session_id}/start", response_model=SessionStatus)
