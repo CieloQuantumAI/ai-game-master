@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     # --- Privacy ---
     transcripts_enabled: bool = False
     transcript_retention_days: int = 7
+    # How often the retention purge job runs. Hourly is plenty given retention
+    # is measured in days; no reason to hammer SQLite more often than that.
+    transcript_purge_interval_seconds: float = 60 * 60
 
 
 @lru_cache

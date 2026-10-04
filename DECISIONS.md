@@ -358,3 +358,20 @@ for the full research/context behind the architecture.
 - Staff dashboard auth is a **single shared passcode** (`STAFF_PASSCODE`), not per-user accounts.
   Sufficient for a tablet a few staff share at one room; the placeholder value ships clearly
   marked for change before go-live (handoff checklist).
+- **(M8)** The transcript retention purge (above) is a real background loop
+  (`orchestrator/app.py::_transcript_purge_loop`), not just a config value and a method that
+  nothing calls -- it runs once immediately on orchestrator startup (cleans up any backlog right
+  away) and then hourly, deletes by `created_at` cutoff regardless of whether transcripts are
+  *currently* enabled (so flipping the flag off doesn't strand old data past its retention
+  window), and is unit-tested directly against a seeded SQLite file rather than only exercised
+  incidentally through the app lifespan.
+- **(M8)** `docs/privacy-notice.md` is an explicitly-labeled **template, not legal advice** --
+  it includes a "notes for the room owner" section calling out that consent requirements for
+  voice processing vary by jurisdiction (notably two-party-consent regions) and that a posted sign
+  may not be sufficient on its own everywhere. This is flagged as a handoff-checklist item
+  requiring the owner's own legal review, not something a generic template can responsibly
+  resolve.
+- **(M8)** Audited the codebase directly (not just by design intent) for anything that could write
+  conversation audio to disk -- no egress/recording code path exists anywhere in `agent/` or
+  `orchestrator/`; the "no raw audio stored" guarantee holds by omission, which is also why it's
+  worth stating explicitly in the privacy notice rather than leaving it implicit.

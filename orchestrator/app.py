@@ -9,6 +9,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +39,26 @@ async def _heartbeat_loop(hub: ConnectionHub, interval_seconds: float) -> None:
         await hub.send_to_staff({"type": "ping"})
 
 
+async def _transcript_purge_loop(store: SessionStore, retention_days: int, interval_seconds: float) -> None:
+    """Privacy backstop: deletes transcript lines older than the configured
+    retention window, regardless of whether transcripts are currently
+    enabled -- if they were ever turned on in the past, old lines should still
+    age out on schedule rather than lingering because the flag got flipped
+    off. No raw audio is ever written anywhere, so there's nothing else to
+    purge here (see docs/privacy-notice.md)."""
+    while True:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+            deleted = await store.purge_transcripts_older_than(cutoff)
+            if deleted:
+                logger.info("purged %d transcript line(s) older than %d day(s)", deleted, retention_days)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("transcript purge iteration failed (continuing)", exc_info=True)
+        await asyncio.sleep(interval_seconds)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -56,11 +77,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.mqtt_enabled:
             mqtt_task = asyncio.create_task(run_mqtt_listener(settings, manager, hub))
         heartbeat_task = asyncio.create_task(_heartbeat_loop(hub, settings.ws_heartbeat_seconds))
+        purge_task = asyncio.create_task(
+            _transcript_purge_loop(
+                store, settings.transcript_retention_days, settings.transcript_purge_interval_seconds
+            )
+        )
 
         try:
             yield
         finally:
             heartbeat_task.cancel()
+            purge_task.cancel()
             if mqtt_task is not None:
                 mqtt_task.cancel()
                 try:
