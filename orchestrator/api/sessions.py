@@ -22,6 +22,7 @@ from orchestrator.api.schemas import (
     PublicPuzzle,
     SessionStatus,
     TimeRemainingResponse,
+    TranscriptAppendRequest,
     TranscriptLine,
 )
 from orchestrator.room_content import RoomContentError
@@ -164,3 +165,14 @@ async def get_transcript(session_id: str, request: Request) -> list[TranscriptLi
         raise HTTPException(status_code=404, detail="session not found") from exc
     lines = await manager.transcript(session_id)
     return [TranscriptLine(**line) for line in lines]
+
+
+@router.post("/{session_id}/transcript", status_code=204)
+async def append_transcript_line(session_id: str, body: TranscriptAppendRequest, request: Request) -> None:
+    """Pushed by the agent process (if TRANSCRIPTS_ENABLED) since the conversation
+    happens there, not in the orchestrator. A no-op when transcripts are disabled."""
+    manager = _manager(request)
+    try:
+        await manager.append_transcript_line(session_id, body.role, body.text)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc

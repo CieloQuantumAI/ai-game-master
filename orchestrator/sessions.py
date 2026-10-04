@@ -148,6 +148,7 @@ class SessionManager:
         return nudge
 
     async def append_transcript_line(self, session_id: str, role: str, text: str) -> None:
+        self.get(session_id)  # raises SessionNotFound for an unknown/typo'd session_id
         if not self._settings.transcripts_enabled:
             return
         await self._store.append_transcript_line(session_id, role, text)

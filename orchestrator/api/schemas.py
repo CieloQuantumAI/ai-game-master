@@ -106,3 +106,8 @@ class TranscriptLine(BaseModel):
     role: str
     text: str
     created_at: str
+
+
+class TranscriptAppendRequest(BaseModel):
+    role: str
+    text: str

@@ -54,6 +54,46 @@ for the full research/context behind the architecture.
   just a LiveKit outage. `time_remaining_seconds()` is a pure function of `started_at` +
   `duration_min`, so it's correct immediately on reload with no separate counter to resume.
 
+## The Holmes agent (M3)
+
+- **Every LiveKit API shape used in `agent/` was verified against the installed `livekit-agents`
+  1.8.x package at build time** (`inspect.signature(...)` in a scratch shell), not just against
+  doc summaries — doc-fetching tools here run content through a small summarizer model that can
+  mis-paraphrase an API shape. Concretely this caught two things worth noting: the ElevenLabs
+  plugin reads `ELEVEN_API_KEY`, not the more guessable `ELEVENLABS_API_KEY` (`.env.example` has
+  the correct name); and `noise_cancellation.BVC()`/`BVCTelephony()` both return
+  `livekit.rtc.NoiseCancellationOptions`, which is what `providers.build_noise_cancellation()` is
+  typed to return.
+- **`agent/config.py` duplicates a few settings from `orchestrator/config.py` rather than
+  importing it.** The agent only ever talks to the orchestrator over HTTP (`ORCHESTRATOR_BASE_URL`),
+  so it has no real dependency on the orchestrator package — keeping them decoupled means the
+  agent process could run on a different machine from the orchestrator without needing that code
+  importable at all.
+- **Tool denial reasons map to a fixed in-character guidance string, never to fabricated content.**
+  `agent/tools.py::_DENIAL_GUIDANCE` turns each `HintDenialReason` into an instruction like "it's
+  too soon, encourage them to keep looking" that the LLM paraphrases in character — the LLM never
+  sees the retry countdown or any other orchestrator-internal detail, only enough to react
+  naturally.
+- **Proactive nudges are delivered by a background polling loop inside the agent process**
+  (`agent/agent.py::_nudge_poll_loop`, polling `GET .../pending_nudge` every
+  `NUDGE_POLL_INTERVAL_SECONDS`), not a push from the orchestrator. The orchestrator has no
+  connection into the agent process to push over (they only talk via the agent calling the
+  orchestrator's HTTP API), so polling is the simplest correct option; `SessionManager`'s
+  at-most-once dedupe means a slow poll interval only delays a nudge, never duplicates one.
+- **Transcript capture hooks `AgentSession`'s `conversation_item_added` event** and pushes lines to
+  the orchestrator's `POST /sessions/{id}/transcript` only when `TRANSCRIPTS_ENABLED=true`; the
+  orchestrator never captures the conversation itself since the conversation happens in the agent
+  process, not the orchestrator.
+- **Red-team/character tests (`agent/tests/test_character.py`, marked `live_llm`) spin up a real
+  orchestrator in-process via `httpx.ASGITransport`**, rather than requiring a separately-running
+  `uvicorn` process or mocking the HTTP layer. This keeps the test fully self-contained (one
+  `pytest` invocation, no fixture to start/stop a server) while still exercising the real
+  `give_hint`/`public_context` wiring end-to-end against the real `manor.json` content -- only the
+  LLM call itself is "live" (and thus gated behind the marker, requiring real credentials).
+- **`tests/redteam_prompts.txt` is parametrized into `test_character.py` directly**, so every
+  prompt gets its own judged assertion (visible individually in `pytest -m live_llm -v` output)
+  rather than being checked in one aggregate loop.
+
 ## Python packaging
 
 - **One root `pyproject.toml`, not a multi-member uv workspace.** The plan sketch suggested
