@@ -48,3 +48,21 @@ Thumbs.db
 # --- Logs ---
 *.log
 logs/
+
+# --- Additional secrets / env ---
+.env.*
+!.env.example
+!*.env.example
+.claude/settings.local.json
+secrets.yaml
+!secrets.yaml.example
+
+# --- Local tooling / misc ---
+KMS/
+.venv*/
+.coverage
+htmlcov/
+coverage/
+*.tsbuildinfo
+.pytest_cache/
+.ruff_cache/

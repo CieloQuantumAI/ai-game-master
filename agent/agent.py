@@ -97,6 +97,30 @@ async def _nudge_poll_loop(session: AgentSession, client: OrchestratorClient, in
             logger.warning("nudge poll iteration failed (continuing)", exc_info=True)
 
 
+async def _announcement_poll_loop(session: AgentSession, client: OrchestratorClient, interval: float) -> None:
+    """Background task: picks up a hint staff triggered via the dashboard's
+    "send hint now" button (or a room-controller) and has Holmes speak it.
+    Staff already saw the hint text on their own screen the moment they
+    pressed the button -- this is purely about getting Holmes to say it out
+    loud to the players too, which nothing else makes happen."""
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            announcement = await client.pending_announcement()
+            if announcement.get("puzzle_id"):
+                session.generate_reply(
+                    instructions=(
+                        "The game master has just sent the team this hint. Deliver it now, in "
+                        f'character, as your own spoken observation: "{announcement["text"]}". '
+                        "Keep it to three sentences or fewer."
+                    )
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("announcement poll iteration failed (continuing)", exc_info=True)
+
+
 async def _mute_watch_loop(session: AgentSession, client: OrchestratorClient, interval: float) -> None:
     """Lets a human game master always take over: polls the orchestrator's
     muted flag (set by the staff dashboard's mute button) and disables both
@@ -181,10 +205,14 @@ def build_server() -> AgentServer:
         mute_task = asyncio.create_task(
             _mute_watch_loop(session, client, settings.mute_poll_interval_seconds)
         )
+        announcement_task = asyncio.create_task(
+            _announcement_poll_loop(session, client, settings.announcement_poll_interval_seconds)
+        )
 
         async def _cleanup() -> None:
             nudge_task.cancel()
             mute_task.cancel()
+            announcement_task.cancel()
             await client.aclose()
 
         ctx.add_shutdown_callback(_cleanup)

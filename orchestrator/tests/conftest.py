@@ -18,7 +18,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
+    # Explicit empty overrides are load-bearing, not just _env_file=None:
+    # agent/agent.py calls load_dotenv() at import time, and once anything in
+    # the same pytest process imports it (e.g. agent/tests/test_character.py),
+    # the developer's real .env.local values -- LiveKit credentials included,
+    # once they're set up -- land in the real os.environ for the rest of the
+    # process. pydantic-settings reads os.environ with *higher* priority than
+    # any dotenv file, so _env_file=None alone doesn't stop that leak; only an
+    # explicit constructor kwarg (which outranks os.environ too) reliably
+    # does. Without this, "LiveKit not configured" tests pass or fail
+    # depending on pytest's collection order and the developer's real
+    # environment -- exactly the kind of flake that's easy to miss locally
+    # and infuriating in CI.
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        livekit_url="",
+        livekit_api_key="",
+        livekit_api_secret="",
         orchestrator_db_path=tmp_path / "test.sqlite3",
         rooms_dir=REPO_ROOT / "rooms",
     )

@@ -46,6 +46,10 @@ async def holmes_setup(tmp_path: Path):
     session for the manor room, wired to an agent/tools instance exactly as
     agent.py would build it -- minus the LiveKit room/transport itself."""
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        livekit_url="",
+        livekit_api_key="",
+        livekit_api_secret="",
         orchestrator_db_path=tmp_path / "test.sqlite3",
         rooms_dir=REPO_ROOT / "rooms",
     )

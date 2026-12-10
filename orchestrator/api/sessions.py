@@ -27,9 +27,12 @@ from orchestrator.api.schemas import (
     TranscriptAppendRequest,
     TranscriptLine,
 )
+from orchestrator.config import Settings
+from orchestrator.dispatch import LiveKitNotConfigured
 from orchestrator.game_state import all_solved
 from orchestrator.room_content import RoomContentError
 from orchestrator.sessions import CheckInInfo, SessionManager, SessionNotFound
+from orchestrator.wake import wake_pending_session
 from orchestrator.ws import ConnectionHub
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -41,6 +44,10 @@ def _manager(request: Request) -> SessionManager:
 
 def _hub(request: Request) -> ConnectionHub:
     return request.app.state.hub
+
+
+def _settings(request: Request) -> Settings:
+    return request.app.state.settings
 
 
 @router.post("", response_model=SessionStatus)
@@ -75,14 +82,26 @@ async def get_current_session(request: Request) -> CurrentSessionResponse:
 
 @router.post("/{session_id}/start", response_model=SessionStatus)
 async def start_game(session_id: str, request: Request) -> SessionStatus:
-    """Called by the wake/dispatch flow once presence fires -- starts the
-    countdown timer. Idempotent. Staff can also call this directly to start a
-    game manually (e.g. hardware not installed yet, or a sensor misfire)."""
+    """Staff's manual override for "hardware not installed yet, or a sensor
+    misfire" -- this must do the *entire* wake flow (start the timer, create
+    the LiveKit room, dispatch the agent, push "wake" to the kiosk), not just
+    flip the started_at flag, or the kiosk is left showing dormant forever and
+    no agent ever joins the room even though the timer is quietly running.
+    Delegates to the exact same wake_pending_session() that presence/button
+    triggers use, so there is exactly one wake code path, not two that can
+    drift apart."""
     manager = _manager(request)
     try:
-        session = await manager.start_game(session_id)
+        manager.get(session_id)  # 404 early if the session_id itself is bad
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc
+
+    try:
+        await wake_pending_session(_settings(request), manager, _hub(request))
+    except LiveKitNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    session = manager.get(session_id)
     room = manager.room(session.room_id)
     return SessionStatus.build(session, room, manager.time_remaining(session_id))
 
@@ -130,10 +149,13 @@ async def public_context(session_id: str, request: Request) -> PublicContextResp
 
 @router.post("/{session_id}/puzzles/{puzzle_id}/hint", response_model=HintResponse)
 async def give_hint(session_id: str, puzzle_id: str, request: Request) -> HintResponse:
-    """Also nudges the kiosk's portrait with a brief emotion flourish -- tied to
-    real game events (a denial vs. a fresh tier-1 hint), not an LLM's mood, so it
-    stays truthful to what's actually happening without adding any new tool the
-    LLM could misuse."""
+    """For the agent's own give_hint tool: the agent already awaits this
+    response and speaks result.text itself as part of its own conversational
+    turn, so this does *not* queue an announcement -- that would make Holmes
+    say the same hint twice. Also nudges the kiosk's portrait with a brief
+    emotion flourish -- tied to real game events (a denial vs. a fresh tier-1
+    hint), not an LLM's mood, so it stays truthful to what's actually
+    happening without adding any new tool the LLM could misuse."""
     manager = _manager(request)
     try:
         result = await manager.request_hint(session_id, puzzle_id)
@@ -142,6 +164,28 @@ async def give_hint(session_id: str, puzzle_id: str, request: Request) -> HintRe
 
     if result.ok and result.tier == 1:
         await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "amused"})
+    elif not result.ok and result.denial_reason in ("rate_limited", "exhausted"):
+        await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "impatient"})
+
+    return HintResponse(**result.__dict__)
+
+
+@router.post("/{session_id}/puzzles/{puzzle_id}/hint/announce", response_model=HintResponse)
+async def give_hint_and_announce(session_id: str, puzzle_id: str, request: Request) -> HintResponse:
+    """What the staff dashboard's "send hint now" button calls, instead of the
+    plain endpoint above: identical hint-ladder logic, but also queues the
+    text for the agent's announcement-poll loop to speak out loud -- unlike
+    the agent's own tool call, nothing here is already about to say it."""
+    manager = _manager(request)
+    try:
+        result = await manager.request_hint(session_id, puzzle_id)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+
+    if result.ok and result.text is not None:
+        manager.queue_announcement(session_id, puzzle_id, result.text)
+        if result.tier == 1:
+            await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "amused"})
     elif not result.ok and result.denial_reason in ("rate_limited", "exhausted"):
         await _hub(request).send_to_kiosk({"type": "emotion", "emotion": "impatient"})
 
@@ -220,6 +264,23 @@ async def pending_nudge(session_id: str, request: Request) -> NudgeResponse:
     if nudge is None:
         return NudgeResponse()
     puzzle_id, text = nudge
+    return NudgeResponse(puzzle_id=puzzle_id, text=text)
+
+
+@router.get("/{session_id}/pending_announcement", response_model=NudgeResponse)
+async def pending_announcement(session_id: str, request: Request) -> NudgeResponse:
+    """Polled by the agent (short interval -- staff pressing a button should
+    feel close to immediate) to pick up a staff/room-controller-triggered
+    hint it needs to speak. At-most-once: popping clears it."""
+    manager = _manager(request)
+    try:
+        manager.get(session_id)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+    announcement = manager.pop_pending_announcement(session_id)
+    if announcement is None:
+        return NudgeResponse()
+    puzzle_id, text = announcement
     return NudgeResponse(puzzle_id=puzzle_id, text=text)
 
 

@@ -58,6 +58,12 @@ class SessionManager:
         # recover "what's the current game" after a page reload, whether it's
         # still awaiting wake or already in progress. Cleared on end_session.
         self._current_session_id: str | None = None
+        # A hint unlocked by staff/a room-controller (as opposed to the agent's
+        # own give_hint tool call) needs *someone* to tell the live agent to
+        # actually speak it -- the agent has no idea staff just pressed a
+        # button. The agent's poll loop consumes this at-most-once, same
+        # pattern as nudges.
+        self._pending_announcements: dict[str, tuple[str, str]] = {}
 
     async def start(self) -> None:
         await self._store.init()
@@ -178,6 +184,17 @@ class SessionManager:
         self._delivered_nudges[key] = (puzzle_id, tier)
         await self._save(session)
         return nudge
+
+    def queue_announcement(self, session_id: str, puzzle_id: str, text: str) -> None:
+        """Called after a staff/room-controller-triggered hint succeeds -- the
+        agent's announcement-poll loop picks this up and has Holmes speak it.
+        Overwrites any not-yet-delivered announcement for this session; in
+        practice staff presses one button at a time, and losing an
+        extremely-rapid second press in favor of a fresh one is harmless."""
+        self._pending_announcements[session_id] = (puzzle_id, text)
+
+    def pop_pending_announcement(self, session_id: str) -> tuple[str, str] | None:
+        return self._pending_announcements.pop(session_id, None)
 
     async def append_transcript_line(self, session_id: str, role: str, text: str) -> None:
         self.get(session_id)  # raises SessionNotFound for an unknown/typo'd session_id

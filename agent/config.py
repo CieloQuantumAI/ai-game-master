@@ -25,3 +25,5 @@ class AgentSettings(BaseSettings):
     # Snappier than the nudge interval -- staff pressing "mute" to take over
     # should feel close to immediate, not take up to 20s to land.
     mute_poll_interval_seconds: float = 3.0
+    # Likewise: staff pressing "send hint now" should feel close to immediate.
+    announcement_poll_interval_seconds: float = 3.0

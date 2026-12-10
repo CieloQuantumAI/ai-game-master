@@ -43,8 +43,10 @@ export const api = {
   startGame: (sessionId: string) =>
     request<SessionStatus>(`/sessions/${sessionId}/start`, { method: "POST" }),
 
+  // /hint/announce (not the plain /hint the agent's own tool uses) so the
+  // live agent actually speaks this out loud, not just updates state.
   sendHint: (sessionId: string, puzzleId: string) =>
-    request<HintResponse>(`/sessions/${sessionId}/puzzles/${puzzleId}/hint`, { method: "POST" }),
+    request<HintResponse>(`/sessions/${sessionId}/puzzles/${puzzleId}/hint/announce`, { method: "POST" }),
 
   markSolved: (sessionId: string, puzzleId: string) =>
     request<void>(`/sessions/${sessionId}/puzzles/${puzzleId}/solved`, { method: "POST" }),

@@ -35,19 +35,48 @@ def test_check_in_creates_session_with_rooms_puzzles(client: TestClient):
     assert body["started"] is False  # checked in, but presence hasn't woken Holmes yet
 
 
-def test_start_endpoint_begins_the_countdown(client: TestClient, session_id: str):
+def test_start_endpoint_begins_the_countdown_and_wakes_the_kiosk(
+    client: TestClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+):
+    import orchestrator.wake as wake_module
+
+    async def fake_create_room(settings, sid: str) -> str:
+        return f"holmes-{sid}"
+
+    monkeypatch.setattr(wake_module, "create_room_and_dispatch_agent", fake_create_room)
+    monkeypatch.setattr(wake_module, "mint_kiosk_token", lambda settings, sid: "fake-token")
+
     before = client.get(f"/sessions/{session_id}").json()
     assert before["started"] is False
 
-    resp = client.post(f"/sessions/{session_id}/start")
-    assert resp.status_code == 200
-    assert resp.json()["started"] is True
+    with client.websocket_connect("/ws/kiosk") as ws:
+        resp = client.post(f"/sessions/{session_id}/start")
+        assert resp.status_code == 200
+        assert resp.json()["started"] is True
+        # "Start now" must do the *full* wake -- not just flip started_at --
+        # or the kiosk is left showing dormant with no agent ever dispatched.
+        message = ws.receive_json()
+        assert message == {
+            "type": "wake",
+            "session_id": session_id,
+            "room_name": f"holmes-{session_id}",
+            "livekit_url": "",
+            "token": "fake-token",
+            "team_name": "The Testers",
+        }
 
-    # calling it again (e.g. a second presence pulse) must not reset the timer
+    # calling it again (e.g. staff double-clicking) must not reset the timer
+    # or dispatch a second time -- nothing is pending anymore.
     again = client.post(f"/sessions/{session_id}/start")
     assert again.json()["time_remaining_seconds"] == pytest.approx(
         resp.json()["time_remaining_seconds"], abs=2
     )
+
+
+def test_start_without_livekit_configured_is_503(client: TestClient, session_id: str):
+    # The test client fixture never sets LIVEKIT_URL/KEY/SECRET.
+    resp = client.post(f"/sessions/{session_id}/start")
+    assert resp.status_code == 503
 
 
 def test_start_unknown_session_is_404(client: TestClient):

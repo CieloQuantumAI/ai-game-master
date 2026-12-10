@@ -74,6 +74,15 @@ class OrchestratorClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def pending_announcement(self) -> dict:
+        """A staff/room-controller-triggered hint waiting for Holmes to speak
+        it -- distinct from pending_nudge (idle-triggered) even though the
+        response shape is identical, since the two have different triggers
+        and the agent frames the delivery differently (see agent.py)."""
+        resp = await self._http.get(f"/sessions/{self._session_id}/pending_announcement")
+        resp.raise_for_status()
+        return resp.json()
+
     async def is_muted(self) -> bool:
         resp = await self._http.get(f"/sessions/{self._session_id}")
         resp.raise_for_status()

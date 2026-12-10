@@ -29,7 +29,14 @@ class RecordingHub:
 
 @pytest.fixture
 async def manager(tmp_path: Path) -> SessionManager:
-    settings = Settings(orchestrator_db_path=tmp_path / "t.sqlite3", rooms_dir=REPO_ROOT / "rooms")
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        livekit_url="",
+        livekit_api_key="",
+        livekit_api_secret="",
+        orchestrator_db_path=tmp_path / "t.sqlite3",
+        rooms_dir=REPO_ROOT / "rooms",
+    )
     store = SessionStore(settings.orchestrator_db_path)
     mgr = SessionManager(settings, store)
     await mgr.start()
